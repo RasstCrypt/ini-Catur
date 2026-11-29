@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Ini Catur</string>
+    <string name="title_activity_main">Ini Catur</string>
+    <string name="package_name">com.inicatur.app</string>
+    <string name="custom_url_scheme">com.inicatur.app</string>
+</resources>
