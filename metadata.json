@@ -1,0 +1,6 @@
+{
+  "name": "Ini catur",
+  "description": "Game catur 1v1 layar portrait dengan aturan lengkap, promosi anti-misclick, remis otomatis, dan kontrol waktu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

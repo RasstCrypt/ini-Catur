@@ -1,0 +1,154 @@
+import { FILES, RANKS, findKing } from '../../engine/rules';
+import type { Board, Color, LegalMove, PendingPromotion, Square } from '../../engine/rules';
+import type { BoardSkinPalette, PieceSkinPalette } from '../../features/shopInventory';
+import { ChessPiece } from './ChessPiece';
+
+interface ChessBoardProps {
+  board: Board;
+  selectedSquare: Square | null;
+  legalMoves: LegalMove[];
+  lastMove: { from: Square; to: Square } | null;
+  inCheck: Color | null;
+  pendingPromotion: PendingPromotion | null;
+  disabled: boolean;
+  boardSkin?: BoardSkinPalette;
+  pieceSkin?: PieceSkinPalette;
+  onSquareClick: (row: number, col: number) => void;
+}
+
+function sameSquare(a: Square | null | undefined, row: number, col: number): boolean {
+  return Boolean(a && a.row === row && a.col === col);
+}
+
+export function ChessBoard({
+  board,
+  selectedSquare,
+  legalMoves,
+  lastMove,
+  inCheck,
+  pendingPromotion,
+  disabled,
+  boardSkin,
+  pieceSkin,
+  onSquareClick,
+}: ChessBoardProps) {
+  const checkedKingSquare = inCheck ? findKing(board, inCheck) : null;
+  const lightHex = boardSkin?.lightHex ?? '#EAE4D7';
+  const darkHex = boardSkin?.darkHex ?? '#5B7A67';
+  const frameHex = boardSkin?.frameHex ?? '#2A332D';
+
+  return (
+    <div
+      className="relative w-full aspect-square select-none overflow-hidden"
+      style={{ backgroundColor: frameHex }}
+      role="grid"
+      aria-label="Papan Catur 8x8"
+    >
+      <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
+        {board.map((rowArr, row) =>
+          rowArr.map((cellPiece, col) => {
+            const isLight = (row + col) % 2 === 0;
+            const isSelected = sameSquare(selectedSquare, row, col);
+            const isLastFrom = sameSquare(lastMove?.from, row, col);
+            const isLastTo = sameSquare(lastMove?.to, row, col);
+            const isCheckedKing = sameSquare(checkedKingSquare, row, col);
+            const legalMove = legalMoves.find((m) => m.to.row === row && m.to.col === col);
+
+            // During promotion delay/selection, preview the pawn on its destination square
+            let displayPiece = cellPiece;
+            if (pendingPromotion) {
+              if (sameSquare(pendingPromotion.move.from, row, col)) {
+                displayPiece = null;
+              } else if (sameSquare(pendingPromotion.move.to, row, col)) {
+                displayPiece = { color: pendingPromotion.color, type: 'p' };
+              }
+            }
+
+            const squareBg = isLight ? lightHex : darkHex;
+            const coordColorHex = isLight ? darkHex : lightHex;
+
+            const showHighlight = isSelected || isLastFrom || isLastTo;
+
+            return (
+              <button
+                key={`${row}-${col}`}
+                type="button"
+                disabled={disabled}
+                onClick={() => onSquareClick(row, col)}
+                aria-label={`${FILES[col]}${RANKS[row]}${
+                  displayPiece ? ` (${displayPiece.color === 'w' ? 'Putih' : 'Hitam'})` : ''
+                }`}
+                style={{ backgroundColor: squareBg }}
+                className={`relative flex items-center justify-center p-0 border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400 ${
+                  disabled ? 'cursor-default' : 'cursor-pointer'
+                }`}
+              >
+                {/* Thin last move or selection highlight */}
+                {showHighlight && (
+                  <span
+                    className={`absolute inset-0 pointer-events-none ${
+                      isSelected
+                        ? 'bg-amber-400/45'
+                        : 'bg-amber-300/30'
+                    }`}
+                  />
+                )}
+
+                {/* Subtle visual cue when king is in check */}
+                {isCheckedKing && (
+                  <span
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(220,38,38,0.62) 0%, rgba(220,38,38,0.22) 62%, transparent 82%)',
+                      boxShadow: 'inset 0 0 0 2px rgba(239,68,68,0.75)',
+                    }}
+                  />
+                )}
+
+                {/* Thin rank coordinate (1-8) on left edge */}
+                {col === 0 && (
+                  <span
+                    style={{ color: coordColorHex }}
+                    className="absolute top-[2px] left-[3px] text-[10px] leading-none font-semibold opacity-75 pointer-events-none"
+                  >
+                    {RANKS[row]}
+                  </span>
+                )}
+
+                {/* Thin file coordinate (a-h) on bottom edge */}
+                {row === 7 && (
+                  <span
+                    style={{ color: coordColorHex }}
+                    className="absolute bottom-[2px] right-[3px] text-[10px] leading-none font-semibold opacity-75 pointer-events-none"
+                  >
+                    {FILES[col]}
+                  </span>
+                )}
+
+                {/* Piece */}
+                {displayPiece && (
+                  <ChessPiece
+                    type={displayPiece.type}
+                    color={displayPiece.color}
+                    skin={pieceSkin}
+                    className="relative z-10 w-[86%] h-[86%] transition-transform duration-100"
+                  />
+                )}
+
+                {/* Legal move target indicator */}
+                {legalMove && !disabled && (
+                  displayPiece ? (
+                    <span className="absolute inset-[6%] rounded-full border-[3px] border-black/25 pointer-events-none z-20" />
+                  ) : (
+                    <span className="w-[28%] h-[28%] rounded-full bg-black/22 pointer-events-none z-20" />
+                  )
+                )}
+              </button>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
