@@ -7,7 +7,7 @@ import {
   THEME_SKINS,
   VIP_BONUS_COINS,
   VIP_DURATION_MS,
-} from './catalog';
+} from './shopConfig';
 import type {
   BoardSkinPalette,
   CosmeticSlot,
@@ -18,7 +18,7 @@ import type {
 } from './types';
 
 export * from './types';
-export * from './catalog';
+export * from './shopConfig';
 
 export function createInitialInventoryState(): InventoryState {
   return {

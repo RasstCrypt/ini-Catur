@@ -1,0 +1,258 @@
+import type {
+  BoardSkinPalette,
+  PieceSkinPalette,
+  ShopMembershipItem,
+  ShopSpecialItem,
+  ShopTabConfig,
+  ThemeSkinPalette,
+} from './types';
+
+export const VIP_PRICE_IDR_LABEL = 'Rp 19.000 / 30 hari';
+export const VIP_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+export const VIP_BONUS_COINS = 200;
+
+export const SUPPORTER_PRICE_IDR_LABEL = 'Rp 49.000 / selamanya';
+export const SUPPORTER_BONUS_COINS = 1000;
+
+export const SHOP_AD_REWARD_COINS = 100;
+export const SHOP_AD_MAX_PER_DAY = 5;
+
+export const SHOP_TABS: readonly ShopTabConfig[] = [
+  { id: 'board', label: 'Papan' },
+  { id: 'piece', label: 'Bidak' },
+  { id: 'theme', label: 'Tema' },
+  { id: 'membership', label: 'VIP & 💜' },
+  { id: 'free_coins', label: 'Iklan' },
+];
+
+export const BOARD_SKINS: readonly BoardSkinPalette[] = [
+  {
+    id: 'classic_green',
+    name: 'Papan Klasik Hijau',
+    description: 'Standar turnamen hijau nyaman di mata.',
+    priceCoins: 0,
+    lightHex: '#EAE4D7',
+    darkHex: '#5B7A67',
+    frameHex: '#2A332D',
+    isActive: true,
+  },
+  {
+    id: 'wood_mahogany',
+    name: 'Kayu Mahoni',
+    description: 'Nuansa papan kayu hangat bergaya klasik.',
+    priceCoins: 150,
+    lightHex: '#EAD7BE',
+    darkHex: '#8B5A3C',
+    frameHex: '#3B2619',
+    isActive: true,
+  },
+  {
+    id: 'slate_obsidian',
+    name: 'Batu Sabak',
+    description: 'Kontras tegas abu terang dan biru sabak.',
+    priceCoins: 250,
+    lightHex: '#D8E0E8',
+    darkHex: '#3F4F64',
+    frameHex: '#1F2733',
+    isActive: true,
+  },
+  {
+    id: 'marble_ocean',
+    name: 'Marmer Samudra',
+    description: 'Biru tenang dengan petak terang bersih.',
+    priceCoins: 400,
+    lightHex: '#E4EFF6',
+    darkHex: '#3A6B8C',
+    frameHex: '#1C3546',
+    isActive: true,
+  },
+  {
+    id: 'vip_gold',
+    name: 'Papan VIP Emas',
+    description: 'Papan eksklusif aktif selama langganan VIP.',
+    priceCoins: 0,
+    lightHex: '#F7E9C6',
+    darkHex: '#A87928',
+    frameHex: '#3D2B0D',
+    exclusiveKind: 'vip',
+    isActive: true,
+  },
+  {
+    id: 'supporter_royal',
+    name: 'Papan Supporter Ungu',
+    description: 'Papan permanen eksklusif paket Supporter.',
+    priceCoins: 0,
+    lightHex: '#EDE7F6',
+    darkHex: '#63468F',
+    frameHex: '#2B1D42',
+    exclusiveKind: 'supporter',
+    isActive: true,
+  },
+];
+
+export const PIECE_SKINS: readonly PieceSkinPalette[] = [
+  {
+    id: 'classic_ivory',
+    name: 'Bidak Klasik',
+    description: 'Bidak gading & grafit tajam berstandar turnamen.',
+    priceCoins: 0,
+    whiteFill: '#F9F6F0',
+    whiteStroke: '#1D2127',
+    whiteDetail: '#1D2127',
+    blackFill: '#21252B',
+    blackStroke: '#111418',
+    blackDetail: '#D5DAE0',
+    isActive: true,
+  },
+  {
+    id: 'piece_sandalwood',
+    name: 'Kayu Cendana',
+    description: 'Bidak kayu cokelat hangat kontras tinggi.',
+    priceCoins: 200,
+    whiteFill: '#F5E1C3',
+    whiteStroke: '#3D2514',
+    whiteDetail: '#4E2F1A',
+    blackFill: '#4A2C19',
+    blackStroke: '#1D0F07',
+    blackDetail: '#E5C49E',
+    isActive: true,
+  },
+  {
+    id: 'piece_frost',
+    name: 'Kristal Es',
+    description: 'Bidak putih biru dingin dengan biru tua tegas.',
+    priceCoins: 350,
+    whiteFill: '#EFF6FF',
+    whiteStroke: '#1E3A5F',
+    whiteDetail: '#1E3A5F',
+    blackFill: '#1B3654',
+    blackStroke: '#0A1624',
+    blackDetail: '#BAE6FD',
+    isActive: true,
+  },
+  {
+    id: 'piece_obsidian_gold',
+    name: 'Emas Obsidian',
+    description: 'Bidak putih keemasan dan hitam beraksen emas.',
+    priceCoins: 600,
+    whiteFill: '#FEF0C7',
+    whiteStroke: '#452C08',
+    whiteDetail: '#5C3B0C',
+    blackFill: '#18181B',
+    blackStroke: '#09090B',
+    blackDetail: '#FBBF24',
+    isActive: true,
+  },
+];
+
+export const THEME_SKINS: readonly ThemeSkinPalette[] = [
+  {
+    id: 'theme_dark',
+    name: 'Tema Gelap Standar',
+    description: 'Latar gelap tenang fokus penuh ke papan.',
+    priceCoins: 0,
+    arenaBgHex: '#14171A',
+    panelBgHex: '#1A1E24',
+    accentBorderClass: 'border-white/10',
+    isActive: true,
+  },
+  {
+    id: 'theme_forest',
+    name: 'Tema Hutan Malam',
+    description: 'Nuansa hijau gelap lembut nyaman di layar HP.',
+    priceCoins: 250,
+    arenaBgHex: '#0F1914',
+    panelBgHex: '#16241D',
+    accentBorderClass: 'border-emerald-500/20',
+    isActive: true,
+  },
+  {
+    id: 'theme_midnight',
+    name: 'Tema Tengah Malam',
+    description: 'Latar biru gelap kontras rendah tanpa silau.',
+    priceCoins: 350,
+    arenaBgHex: '#0E1420',
+    panelBgHex: '#151E2E',
+    accentBorderClass: 'border-sky-400/20',
+    isActive: true,
+  },
+  {
+    id: 'theme_supporter',
+    name: 'Tema Eksklusif Supporter',
+    description: 'Tema ungu gelap permanen khusus Supporter.',
+    priceCoins: 0,
+    arenaBgHex: '#161022',
+    panelBgHex: '#201831',
+    accentBorderClass: 'border-purple-400/30',
+    exclusiveKind: 'supporter',
+    isActive: true,
+  },
+  {
+    id: 'theme_legend',
+    name: 'Tema LEGEND',
+    description: 'Tema kehormatan khusus pemain berstatus LEGEND.',
+    priceCoins: 999999,
+    arenaBgHex: '#111116',
+    panelBgHex: '#1B1B24',
+    accentBorderClass: 'border-amber-400/45',
+    requiresLegend: true,
+    isActive: true,
+  },
+];
+
+export const SHOP_MEMBERSHIP_ITEMS: readonly ShopMembershipItem[] = [
+  {
+    id: 'vip_30d',
+    title: 'Paket VIP 💎',
+    priceLabel: VIP_PRICE_IDR_LABEL,
+    bonusCoins: VIP_BONUS_COINS,
+    iconType: 'gem',
+    borderClass: 'border-amber-400/35',
+    titleColorClass: 'text-amber-300',
+    buttonClass: 'bg-amber-400 hover:bg-amber-300 text-[#14171A]',
+    activeButtonLabel: 'Perpanjang +30h',
+    inactiveButtonLabel: 'Aktifkan VIP',
+    ownedBadgeLabel: null,
+    benefits: [
+      `+${VIP_BONUS_COINS} Koin langsung`,
+      'Hadiah Check-in Harian 2x lipat selama 30 hari',
+      'Nama warna Emas + ikon 💎 & akses Papan VIP Emas',
+    ],
+    isActive: true,
+  },
+  {
+    id: 'supporter_permanent',
+    title: 'Paket Supporter 💜',
+    priceLabel: SUPPORTER_PRICE_IDR_LABEL,
+    bonusCoins: SUPPORTER_BONUS_COINS,
+    iconType: 'heart',
+    borderClass: 'border-purple-400/35',
+    titleColorClass: 'text-purple-300',
+    buttonClass: 'bg-purple-500 hover:bg-purple-400 text-white',
+    activeButtonLabel: 'Sudah Dimiliki',
+    inactiveButtonLabel: 'Beli Permanen',
+    ownedBadgeLabel: 'Sudah Dimiliki',
+    benefits: [
+      `+${SUPPORTER_BONUS_COINS.toLocaleString('id-ID')} Koin langsung`,
+      'Nama warna Ungu + ikon 💜 permanen',
+      'Papan & Tema Eksklusif Supporter permanen',
+    ],
+    isActive: true,
+  },
+];
+
+export const SHOP_SPECIAL_ITEMS: readonly ShopSpecialItem[] = [
+  {
+    id: 'shop_ad_coins',
+    title: 'Koin Gratis (Iklan Shop)',
+    description: `Tonton 1 iklan penuh untuk mendapat +${SHOP_AD_REWARD_COINS} Koin.`,
+    rewardCoins: SHOP_AD_REWARD_COINS,
+    maxPerDay: SHOP_AD_MAX_PER_DAY,
+    iconType: 'coins',
+    iconBoxClass: 'bg-amber-400/15 border-amber-400/35',
+    iconColorClass: 'text-amber-300',
+    actionButtonLabel: `Tonton Iklan (+${SHOP_AD_REWARD_COINS} 🪙)`,
+    exhaustedButtonLabel: 'Kuota Iklan Hari Ini Habis',
+    isActive: true,
+  },
+];

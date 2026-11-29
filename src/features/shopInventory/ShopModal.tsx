@@ -4,17 +4,21 @@ import { ChessPiece } from '../../components/board/ChessPiece';
 import {
   BOARD_SKINS,
   PIECE_SKINS,
-  SHOP_AD_MAX_PER_DAY,
-  SHOP_AD_REWARD_COINS,
-  SUPPORTER_BONUS_COINS,
-  SUPPORTER_PRICE_IDR_LABEL,
+  SHOP_MEMBERSHIP_ITEMS,
+  SHOP_SPECIAL_ITEMS,
+  SHOP_TABS,
   THEME_SKINS,
-  VIP_BONUS_COINS,
-  VIP_PRICE_IDR_LABEL,
   getRemainingShopAds,
   isCosmeticOwned,
 } from './index';
-import type { CosmeticSlot, InventoryState, ShopAdsState, ShopCategoryTab } from './types';
+import type {
+  CosmeticSlot,
+  InventoryState,
+  ShopAdsState,
+  ShopCategoryTab,
+  ShopMembershipIconType,
+  ShopSpecialIconType,
+} from './types';
 
 interface ShopModalProps {
   balance: number;
@@ -32,13 +36,21 @@ interface ShopModalProps {
   onClose: () => void;
 }
 
-const SHOP_TABS: { id: ShopCategoryTab; label: string }[] = [
-  { id: 'board', label: 'Papan' },
-  { id: 'piece', label: 'Bidak' },
-  { id: 'theme', label: 'Tema' },
-  { id: 'membership', label: 'VIP & 💜' },
-  { id: 'free_coins', label: 'Iklan' },
-];
+function renderMembershipIcon(iconType: ShopMembershipIconType) {
+  switch (iconType) {
+    case 'gem':
+      return <Gem className="w-4 h-4" aria-hidden="true" />;
+    case 'heart':
+      return <Heart className="w-4 h-4" aria-hidden="true" />;
+  }
+}
+
+function renderSpecialIcon(iconType: ShopSpecialIconType, colorClass: string) {
+  switch (iconType) {
+    case 'coins':
+      return <Coins className={`w-5 h-5 ${colorClass}`} aria-hidden="true" />;
+  }
+}
 
 export function ShopModal({
   balance,
@@ -167,7 +179,7 @@ export function ShopModal({
         {/* Scrollable Catalog */}
         <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
           {activeTab === 'board' &&
-            BOARD_SKINS.map((board) => {
+            BOARD_SKINS.filter((item) => item.isActive !== false).map((board) => {
               const owned = isCosmeticOwned(
                 inventory,
                 'board',
@@ -220,7 +232,7 @@ export function ShopModal({
             })}
 
           {activeTab === 'piece' &&
-            PIECE_SKINS.map((piece) => {
+            PIECE_SKINS.filter((item) => item.isActive !== false).map((piece) => {
               const owned = isCosmeticOwned(
                 inventory,
                 'piece',
@@ -263,7 +275,7 @@ export function ShopModal({
             })}
 
           {activeTab === 'theme' &&
-            THEME_SKINS.map((theme) => {
+            THEME_SKINS.filter((item) => item.isActive !== false).map((theme) => {
               const owned = isCosmeticOwned(
                 inventory,
                 'theme',
@@ -319,101 +331,98 @@ export function ShopModal({
 
           {activeTab === 'membership' && (
             <div className="space-y-2.5">
-              {/* VIP 30 Hari */}
-              <div className="p-3 rounded-xl bg-[#13171C] border border-amber-400/35 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
-                      <Gem className="w-4 h-4" aria-hidden="true" />
-                      <span>Paket VIP 💎</span>
-                    </div>
-                    <p className="text-[11px] font-clock text-[#CBD5E1] mt-0.5">
-                      {VIP_PRICE_IDR_LABEL}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onBuyVip}
-                    className="min-h-[34px] px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#14171A] text-xs font-bold cursor-pointer shrink-0"
-                  >
-                    {vipActive ? 'Perpanjang +30h' : 'Aktifkan VIP'}
-                  </button>
-                </div>
-                <ul className="text-[11px] text-[#9AA4B2] space-y-0.5">
-                  <li>• +{VIP_BONUS_COINS} Koin langsung</li>
-                  <li>• Hadiah Check-in Harian 2x lipat selama 30 hari</li>
-                  <li>• Nama warna Emas + ikon 💎 &amp; akses Papan VIP Emas</li>
-                </ul>
-              </div>
+              {SHOP_MEMBERSHIP_ITEMS.filter((item) => item.isActive).map((pkg) => {
+                const isVipPkg = pkg.id === 'vip_30d';
+                const isOwnedPermanent =
+                  !isVipPkg && supporterOwned && pkg.ownedBadgeLabel !== null;
+                const actionLabel = isVipPkg
+                  ? vipActive
+                    ? pkg.activeButtonLabel
+                    : pkg.inactiveButtonLabel
+                  : pkg.inactiveButtonLabel;
 
-              {/* Supporter Permanen */}
-              <div className="p-3 rounded-xl bg-[#13171C] border border-purple-400/35 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-bold text-purple-300 flex items-center gap-1.5">
-                      <Heart className="w-4 h-4" aria-hidden="true" />
-                      <span>Paket Supporter 💜</span>
+                return (
+                  <div
+                    key={pkg.id}
+                    className={`p-3 rounded-xl bg-[#13171C] border ${pkg.borderClass} space-y-2`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div
+                          className={`text-sm font-bold ${pkg.titleColorClass} flex items-center gap-1.5`}
+                        >
+                          {renderMembershipIcon(pkg.iconType)}
+                          <span>{pkg.title}</span>
+                        </div>
+                        <p className="text-[11px] font-clock text-[#CBD5E1] mt-0.5">
+                          {pkg.priceLabel}
+                        </p>
+                      </div>
+                      {isOwnedPermanent ? (
+                        <span className="min-h-[34px] px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 inline-flex items-center">
+                          {pkg.ownedBadgeLabel}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={isVipPkg ? onBuyVip : onBuySupporter}
+                          className={`min-h-[34px] px-3 rounded-lg ${pkg.buttonClass} text-xs font-bold cursor-pointer shrink-0`}
+                        >
+                          {actionLabel}
+                        </button>
+                      )}
                     </div>
-                    <p className="text-[11px] font-clock text-[#CBD5E1] mt-0.5">
-                      {SUPPORTER_PRICE_IDR_LABEL}
-                    </p>
+                    <ul className="text-[11px] text-[#9AA4B2] space-y-0.5">
+                      {pkg.benefits.map((benefit, idx) => (
+                        <li key={idx}>• {benefit}</li>
+                      ))}
+                    </ul>
                   </div>
-                  {supporterOwned ? (
-                    <span className="min-h-[34px] px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 inline-flex items-center">
-                      Sudah Dimiliki
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={onBuySupporter}
-                      className="min-h-[34px] px-3 rounded-lg bg-purple-500 hover:bg-purple-400 text-white text-xs font-bold cursor-pointer shrink-0"
-                    >
-                      Beli Permanen
-                    </button>
-                  )}
-                </div>
-                <ul className="text-[11px] text-[#9AA4B2] space-y-0.5">
-                  <li>• +{SUPPORTER_BONUS_COINS.toLocaleString('id-ID')} Koin langsung</li>
-                  <li>• Nama warna Ungu + ikon 💜 permanen</li>
-                  <li>• Papan &amp; Tema Eksklusif Supporter permanen</li>
-                </ul>
-              </div>
+                );
+              })}
             </div>
           )}
 
           {activeTab === 'free_coins' && (
-            <div className="p-3.5 rounded-xl bg-[#13171C] border border-white/10 space-y-3 text-center">
-              <div className="w-11 h-11 rounded-xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center mx-auto">
-                <Coins className="w-5 h-5 text-amber-300" aria-hidden="true" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-white">
-                  Koin Gratis (Iklan Shop)
-                </h3>
-                <p className="text-xs text-[#9AA4B2] mt-1">
-                  Tonton 1 iklan penuh untuk mendapat +{SHOP_AD_REWARD_COINS} Koin.
-                </p>
-                <p className="text-xs font-clock text-amber-300 mt-1.5">
-                  Kuota hari ini: {remainingAds}/{SHOP_AD_MAX_PER_DAY} tersisa · Reset 00:00 WIB
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={remainingAds <= 0}
-                onClick={onWatchShopAd}
-                className={`w-full min-h-[42px] rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
-                  remainingAds > 0
-                    ? 'bg-amber-400 hover:bg-amber-300 text-[#14171A] cursor-pointer'
-                    : 'bg-[#222830] text-[#6D7785] border border-white/8 cursor-not-allowed'
-                }`}
-              >
-                <PlayCircle className="w-4 h-4" aria-hidden="true" />
-                <span>
-                  {remainingAds > 0
-                    ? `Tonton Iklan (+${SHOP_AD_REWARD_COINS} 🪙)`
-                    : 'Kuota Iklan Hari Ini Habis'}
-                </span>
-              </button>
+            <div className="space-y-2.5">
+              {SHOP_SPECIAL_ITEMS.filter((item) => item.isActive).map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-xl bg-[#13171C] border border-white/10 space-y-3 text-center"
+                >
+                  <div
+                    className={`w-11 h-11 rounded-xl border flex items-center justify-center mx-auto ${item.iconBoxClass}`}
+                  >
+                    {renderSpecialIcon(item.iconType, item.iconColorClass)}
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-white">{item.title}</h3>
+                    <p className="text-xs text-[#9AA4B2] mt-1">
+                      {item.description}
+                    </p>
+                    <p className="text-xs font-clock text-amber-300 mt-1.5">
+                      Kuota hari ini: {remainingAds}/{item.maxPerDay} tersisa · Reset 00:00 WIB
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={remainingAds <= 0}
+                    onClick={onWatchShopAd}
+                    className={`w-full min-h-[42px] rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+                      remainingAds > 0
+                        ? 'bg-amber-400 hover:bg-amber-300 text-[#14171A] cursor-pointer'
+                        : 'bg-[#222830] text-[#6D7785] border border-white/8 cursor-not-allowed'
+                    }`}
+                  >
+                    <PlayCircle className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {remainingAds > 0
+                        ? item.actionButtonLabel
+                        : item.exhaustedButtonLabel}
+                    </span>
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </div>
