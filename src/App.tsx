@@ -1342,14 +1342,14 @@ export default function App() {
     gameMode === 'vs_ai'
       ? topIsBot
         ? `${botProfile.nickname} ${botProfile.emoji}`
-        : 'Kamu (Hitam)'
+        : `${profile.playerName} (Hitam)`
       : gameMode === 'friends'
       ? localPlayer === 'b'
-        ? 'Kamu (Hitam)'
+        ? `${profile.playerName} (Hitam)`
         : 'Teman (Hitam)'
       : gameMode === 'ranked'
       ? localPlayer === 'b'
-        ? `Kamu (${economy.rating})`
+        ? `${profile.playerName} (${economy.rating})`
         : `${rankedSession.opponent?.name ?? 'Lawan'} (${rankedSession.opponent?.rating ?? economy.rating})`
       : 'Hitam';
 
@@ -1384,14 +1384,14 @@ export default function App() {
     gameMode === 'vs_ai'
       ? bottomIsBot
         ? `${botProfile.nickname} ${botProfile.emoji}`
-        : 'Kamu (Putih)'
+        : `${profile.playerName} (Putih)`
       : gameMode === 'friends'
       ? localPlayer === 'w'
-        ? 'Kamu (Putih)'
+        ? `${profile.playerName} (Putih)`
         : 'Teman (Putih)'
       : gameMode === 'ranked'
       ? localPlayer === 'w'
-        ? `Kamu (${economy.rating})`
+        ? `${profile.playerName} (${economy.rating})`
         : `${rankedSession.opponent?.name ?? 'Lawan'} (${rankedSession.opponent?.rating ?? economy.rating})`
       : 'Putih';
 
@@ -1774,6 +1774,14 @@ export default function App() {
           profile={profile}
           rating={economy.rating}
           nowMs={effectiveNowMs}
+          onUpdateUsername={(nextUsername) => {
+            const updatedAtMs = Date.now();
+            setProfile((prev) => ({
+              ...prev,
+              playerName: nextUsername,
+              usernameUpdatedAtMs: updatedAtMs,
+            }));
+          }}
           onSelectTitle={(titleId) =>
             setProfile((prev) => ({ ...prev, activeTitleId: titleId }))
           }

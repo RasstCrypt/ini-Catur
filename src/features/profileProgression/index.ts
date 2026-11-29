@@ -55,9 +55,77 @@ export const TITLE_CATALOG: readonly TitleDefinition[] = [
   },
 ];
 
-export function createInitialProfileProgressionState(): ProfileProgressionState {
+export const USERNAME_MIN_LENGTH = 3;
+export const USERNAME_MAX_LENGTH = 16;
+
+const PLAYER_ID_REGEX = /^USR-[A-Z0-9]{8}$/;
+
+export function isValidPlayerId(value: unknown): value is string {
+  return typeof value === 'string' && PLAYER_ID_REGEX.test(value);
+}
+
+export function generatePermanentPlayerId(): string {
+  const cryptoApi = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    const compact = cryptoApi.randomUUID().replace(/-/g, '').toUpperCase();
+    if (compact.length >= 8) {
+      return `USR-${compact.slice(0, 8)}`;
+    }
+  }
+
+  const alphabet = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let suffix = '';
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    const bytes = new Uint8Array(8);
+    cryptoApi.getRandomValues(bytes);
+    for (let i = 0; i < 8; i += 1) {
+      suffix += alphabet[bytes[i] % alphabet.length];
+    }
+    return `USR-${suffix}`;
+  }
+
+  for (let i = 0; i < 8; i += 1) {
+    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return `USR-${suffix}`;
+}
+
+export function normalizeAndValidateUsername(raw: string):
+  | { ok: true; username: string }
+  | { ok: false; error: string } {
+  const normalized = raw.trim().replace(/\s+/g, ' ');
+  if (normalized.length < USERNAME_MIN_LENGTH) {
+    return {
+      ok: false,
+      error: `Username minimal ${USERNAME_MIN_LENGTH} karakter.`,
+    };
+  }
+  if (normalized.length > USERNAME_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Username maksimal ${USERNAME_MAX_LENGTH} karakter.`,
+    };
+  }
+  return { ok: true, username: normalized };
+}
+
+export function createInitialProfileProgressionState(
+  existingPlayerId?: string,
+  existingUsername?: string
+): ProfileProgressionState {
+  const playerId = isValidPlayerId(existingPlayerId)
+    ? existingPlayerId
+    : generatePermanentPlayerId();
+  const validatedName = existingUsername
+    ? normalizeAndValidateUsername(existingUsername)
+    : null;
+  const playerName = validatedName && validatedName.ok ? validatedName.username : 'Kamu';
+
   return {
-    playerName: 'Kamu',
+    playerId,
+    playerName,
+    usernameUpdatedAtMs: Date.now(),
     stats: {
       wins: 0,
       losses: 0,

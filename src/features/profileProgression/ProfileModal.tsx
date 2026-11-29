@@ -1,10 +1,13 @@
-import { Award, Check, Crown, Flame, Lock, Shield, User, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Award, Check, Copy, Crown, Flame, Lock, Pencil, Shield, User, X } from 'lucide-react';
 import {
   TITLE_CATALOG,
+  USERNAME_MAX_LENGTH,
   getEffectiveActiveTitle,
   hasActiveLegendAccess,
   isTitleUnlocked,
   isVipActive,
+  normalizeAndValidateUsername,
   resolvePlayerNameDisplay,
 } from './index';
 import { StyledPlayerName } from './StyledPlayerName';
@@ -14,6 +17,7 @@ interface ProfileModalProps {
   profile: ProfileProgressionState;
   rating: number;
   nowMs: number;
+  onUpdateUsername: (nextUsername: string) => void;
   onSelectTitle: (titleId: TitleId) => void;
   onToggleLegendRgb: () => void;
   onSelectPreferredNameColor: (choice: NameColorChoice) => void;
@@ -25,12 +29,92 @@ export function ProfileModal({
   profile,
   rating,
   nowMs,
+  onUpdateUsername,
   onSelectTitle,
   onToggleLegendRgb,
   onSelectPreferredNameColor,
   onToggleDisableOpponentRgb,
   onClose,
 }: ProfileModalProps) {
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(profile.playerName);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [isIdCopied, setIsIdCopied] = useState(false);
+
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isEditingName) return;
+    const input = nameInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [isEditingName]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleStartEditName = () => {
+    setDraftName(profile.playerName);
+    setNameError(null);
+    setIsEditingName(true);
+  };
+
+  const handleCancelEditName = () => {
+    setDraftName(profile.playerName);
+    setNameError(null);
+    setIsEditingName(false);
+  };
+
+  const handleSaveName = () => {
+    const check = normalizeAndValidateUsername(draftName);
+    if (!check.ok) {
+      setNameError(check.error);
+      nameInputRef.current?.focus();
+      return;
+    }
+    onUpdateUsername(check.username);
+    setNameError(null);
+    setIsEditingName(false);
+  };
+
+  const handleCopyPlayerId = () => {
+    const idText = profile.playerId;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(idText).catch(() => {});
+    } else if (typeof document !== 'undefined') {
+      try {
+        const el = document.createElement('textarea');
+        el.value = idText;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        // Ignore clipboard fallback errors
+      }
+    }
+
+    setIsIdCopied(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setIsIdCopied(false);
+      copyTimerRef.current = null;
+    }, 1800);
+  };
+
   const vipActive = isVipActive(profile.membership, nowMs);
   const supporterOwned = profile.membership.supporterOwned;
   const legendActive = hasActiveLegendAccess(rating, profile);
@@ -55,18 +139,113 @@ export function ProfileModal({
       <div className="w-full max-w-[400px] rounded-2xl bg-[#1A1F25] border border-white/12 p-4 shadow-2xl space-y-3.5 max-h-[90dvh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-xl bg-[#252B33] border border-white/12 flex items-center justify-center shrink-0">
               <User className="w-5 h-5 text-amber-300" aria-hidden="true" />
             </div>
-            <div className="min-w-0">
-              <div className="text-base leading-tight">
-                <StyledPlayerName name={profile.playerName} display={nameDisplay} />
-              </div>
+            <div className="min-w-0 flex-1">
+              {isEditingName ? (
+                <div>
+                  <div className="flex items-center gap-1">
+                    <input
+                      ref={nameInputRef}
+                      type="text"
+                      value={draftName}
+                      maxLength={USERNAME_MAX_LENGTH}
+                      autoFocus
+                      aria-label="Edit username"
+                      placeholder="Username (3-16 karakter)"
+                      onChange={(e) => {
+                        setDraftName(e.target.value);
+                        if (nameError) setNameError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveName();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          handleCancelEditName();
+                        }
+                      }}
+                      className="min-w-0 flex-1 h-7 px-2 rounded-lg bg-[#13171C] border border-amber-400/60 focus:border-amber-300 focus:outline-none text-xs font-semibold text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveName}
+                      aria-label="Simpan username"
+                      title="Simpan"
+                      className="w-7 h-7 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/45 text-emerald-300 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelEditName}
+                      aria-label="Batal ubah username"
+                      title="Batal"
+                      className="w-7 h-7 rounded-lg bg-[#252B33] hover:bg-[#303843] border border-white/10 text-[#CBD5E1] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {nameError && (
+                    <p className="text-[10.5px] text-red-400 mt-1 leading-tight">
+                      {nameError}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="text-base leading-tight min-w-0">
+                    <StyledPlayerName name={profile.playerName} display={nameDisplay} />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleStartEditName}
+                    aria-label="Ubah username"
+                    title="Ubah username"
+                    className="w-6 h-6 rounded-md bg-[#252B33] hover:bg-[#303843] border border-white/10 text-[#9AA4B2] hover:text-amber-300 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  >
+                    <Pencil className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
               <p className="text-xs text-[#9AA4B2] mt-0.5 font-clock">
                 {effectiveTitle} · Rating {rating}
               </p>
-              <p className="text-[11px] text-[#7D8794]">
+
+              {/* Permanent Player ID + Salin / Disalin */}
+              <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                <span className="text-[11px] font-clock text-[#A6B0BD] truncate">
+                  ID: {profile.playerId}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyPlayerId}
+                  aria-label="Salin ID pemain"
+                  className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                    isIdCopied
+                      ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                      : 'bg-[#252B33] hover:bg-[#303843] border-white/10 text-[#CBD5E1]'
+                  }`}
+                >
+                  {isIdCopied ? (
+                    <>
+                      <Check className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span>Disalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span>Salin</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <p className="text-[11px] text-[#7D8794] mt-0.5">
                 {vipActive ? `VIP Aktif (${vipDaysLeft} hari)` : 'VIP Tidak Aktif'}
                 {' · '}
                 {supporterOwned ? 'Supporter Permanen' : 'Non-Supporter'}

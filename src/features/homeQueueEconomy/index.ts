@@ -1,4 +1,10 @@
-import { createInitialProfileProgressionState } from '../profileProgression';
+import {
+  createInitialProfileProgressionState,
+  generatePermanentPlayerId,
+  isValidPlayerId,
+  normalizeAndValidateUsername,
+} from '../profileProgression';
+import type { PlayerIdentityBinding } from '../profileProgression';
 import {
   createInitialInventoryState,
   createInitialShopAdsState,
@@ -23,11 +29,76 @@ export const DAILY_CHECKIN_BASE_REWARDS: readonly number[] = [
 ];
 
 const STORAGE_KEY = 'ini_catur_v1_2_state';
+export const PLAYER_IDENTITY_STORAGE_KEY = 'ini_catur_player_identity_v1';
+
+export function loadPersistedPlayerIdentity(): PlayerIdentityBinding | null {
+  try {
+    const raw = window.localStorage.getItem(PLAYER_IDENTITY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PlayerIdentityBinding>;
+    if (!parsed || !isValidPlayerId(parsed.playerId)) {
+      return null;
+    }
+    const usernameCheck =
+      typeof parsed.username === 'string'
+        ? normalizeAndValidateUsername(parsed.username)
+        : null;
+    const username = usernameCheck && usernameCheck.ok ? usernameCheck.username : 'Kamu';
+    const updatedAtMs =
+      typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
+        ? parsed.updatedAtMs
+        : Date.now();
+    return {
+      playerId: parsed.playerId,
+      username,
+      updatedAtMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function savePersistedPlayerIdentity(binding: PlayerIdentityBinding): void {
+  try {
+    // Preserve any existing valid permanent playerId so it can never be overwritten
+    const existing = loadPersistedPlayerIdentity();
+    const immutablePlayerId =
+      existing && isValidPlayerId(existing.playerId)
+        ? existing.playerId
+        : isValidPlayerId(binding.playerId)
+        ? binding.playerId
+        : generatePermanentPlayerId();
+    const checkedName = normalizeAndValidateUsername(binding.username);
+    const payload: PlayerIdentityBinding = {
+      playerId: immutablePlayerId,
+      username: checkedName.ok ? checkedName.username : 'Kamu',
+      updatedAtMs:
+        typeof binding.updatedAtMs === 'number' && Number.isFinite(binding.updatedAtMs)
+          ? binding.updatedAtMs
+          : Date.now(),
+    };
+    window.localStorage.setItem(PLAYER_IDENTITY_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
 
 export function createNewAccountPersistedState(
   nowMs: number = Date.now()
 ): PersistedAppState {
   const todayWib = getWibDateKey(nowMs);
+  const existingIdentity = loadPersistedPlayerIdentity();
+  const profile = createInitialProfileProgressionState(
+    existingIdentity?.playerId,
+    existingIdentity?.username
+  );
+  if (!existingIdentity) {
+    savePersistedPlayerIdentity({
+      playerId: profile.playerId,
+      username: profile.playerName,
+      updatedAtMs: profile.usernameUpdatedAtMs ?? nowMs,
+    });
+  }
   return {
     version: 1,
     economy: {
@@ -36,7 +107,7 @@ export function createNewAccountPersistedState(
       rating: INITIAL_RATING,
       title: 'NEWBIE',
     },
-    profile: createInitialProfileProgressionState(),
+    profile,
     inventory: createInitialInventoryState(),
     shopAds: createInitialShopAdsState(todayWib),
     checkIn: {
@@ -49,6 +120,7 @@ export function createNewAccountPersistedState(
 }
 
 export function loadPersistedAppState(): PersistedAppState {
+  const storedIdentity = loadPersistedPlayerIdentity();
   const fallback = createNewAccountPersistedState();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -57,6 +129,39 @@ export function loadPersistedAppState(): PersistedAppState {
     if (!parsed || parsed.version !== 1 || !parsed.economy || !parsed.profile || !parsed.inventory) {
       return fallback;
     }
+
+    const permanentPlayerId = storedIdentity?.playerId
+      ?? (isValidPlayerId(parsed.profile.playerId)
+        ? parsed.profile.playerId
+        : fallback.profile.playerId);
+
+    const parsedNameCheck =
+      typeof parsed.profile.playerName === 'string'
+        ? normalizeAndValidateUsername(parsed.profile.playerName)
+        : null;
+    const resolvedUsername =
+      parsedNameCheck && parsedNameCheck.ok
+        ? parsedNameCheck.username
+        : storedIdentity?.username ?? fallback.profile.playerName;
+
+    const resolvedUpdatedAtMs =
+      typeof parsed.profile.usernameUpdatedAtMs === 'number' &&
+      Number.isFinite(parsed.profile.usernameUpdatedAtMs)
+        ? parsed.profile.usernameUpdatedAtMs
+        : storedIdentity?.updatedAtMs ?? fallback.profile.usernameUpdatedAtMs ?? Date.now();
+
+    if (
+      !storedIdentity ||
+      storedIdentity.playerId !== permanentPlayerId ||
+      storedIdentity.username !== resolvedUsername
+    ) {
+      savePersistedPlayerIdentity({
+        playerId: permanentPlayerId,
+        username: resolvedUsername,
+        updatedAtMs: resolvedUpdatedAtMs,
+      });
+    }
+
     return {
       ...fallback,
       ...parsed,
@@ -72,6 +177,9 @@ export function loadPersistedAppState(): PersistedAppState {
       profile: {
         ...fallback.profile,
         ...parsed.profile,
+        playerId: permanentPlayerId,
+        playerName: resolvedUsername,
+        usernameUpdatedAtMs: resolvedUpdatedAtMs,
         stats: {
           ...fallback.profile.stats,
           ...parsed.profile.stats,
@@ -105,7 +213,31 @@ export function loadPersistedAppState(): PersistedAppState {
 
 export function savePersistedAppState(state: PersistedAppState): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const existingIdentity = loadPersistedPlayerIdentity();
+    const immutablePlayerId =
+      existingIdentity && isValidPlayerId(existingIdentity.playerId)
+        ? existingIdentity.playerId
+        : isValidPlayerId(state.profile.playerId)
+        ? state.profile.playerId
+        : generatePermanentPlayerId();
+
+    const safeState: PersistedAppState =
+      state.profile.playerId === immutablePlayerId
+        ? state
+        : {
+            ...state,
+            profile: {
+              ...state.profile,
+              playerId: immutablePlayerId,
+            },
+          };
+
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(safeState));
+    savePersistedPlayerIdentity({
+      playerId: immutablePlayerId,
+      username: safeState.profile.playerName,
+      updatedAtMs: safeState.profile.usernameUpdatedAtMs ?? Date.now(),
+    });
   } catch {
     // Ignore storage quota errors gracefully
   }

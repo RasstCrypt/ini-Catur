@@ -40,8 +40,16 @@ export interface ProfileDisplaySettings {
   disableOpponentRgb: boolean;
 }
 
+export interface PlayerIdentityBinding {
+  playerId: string;
+  username: string;
+  updatedAtMs: number;
+}
+
 export interface ProfileProgressionState {
+  playerId: string;
   playerName: string;
+  usernameUpdatedAtMs?: number;
   stats: ProfileStats;
   activeTitleId: TitleId;
   legendPermanent: boolean;
