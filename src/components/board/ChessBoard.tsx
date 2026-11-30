@@ -11,6 +11,7 @@ interface ChessBoardProps {
   inCheck: Color | null;
   pendingPromotion: PendingPromotion | null;
   disabled: boolean;
+  isFlipped?: boolean;
   boardSkin?: BoardSkinPalette;
   pieceSkin?: PieceSkinPalette;
   onSquareClick: (row: number, col: number) => void;
@@ -20,6 +21,8 @@ function sameSquare(a: Square | null | undefined, row: number, col: number): boo
   return Boolean(a && a.row === row && a.col === col);
 }
 
+const DISPLAY_INDICES = [0, 1, 2, 3, 4, 5, 6, 7] as const;
+
 export function ChessBoard({
   board,
   selectedSquare,
@@ -28,6 +31,7 @@ export function ChessBoard({
   inCheck,
   pendingPromotion,
   disabled,
+  isFlipped = false,
   boardSkin,
   pieceSkin,
   onSquareClick,
@@ -45,8 +49,12 @@ export function ChessBoard({
       aria-label="Papan Catur 8x8"
     >
       <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
-        {board.map((rowArr, row) =>
-          rowArr.map((cellPiece, col) => {
+        {DISPLAY_INDICES.map((displayRow) =>
+          DISPLAY_INDICES.map((displayCol) => {
+            const row = isFlipped ? 7 - displayRow : displayRow;
+            const col = isFlipped ? 7 - displayCol : displayCol;
+            const cellPiece = board[row][col];
+
             const isLight = (row + col) % 2 === 0;
             const isSelected = sameSquare(selectedSquare, row, col);
             const isLastFrom = sameSquare(lastMove?.from, row, col);
@@ -87,9 +95,7 @@ export function ChessBoard({
                 {showHighlight && (
                   <span
                     className={`absolute inset-0 pointer-events-none ${
-                      isSelected
-                        ? 'bg-amber-400/45'
-                        : 'bg-amber-300/30'
+                      isSelected ? 'bg-amber-400/45' : 'bg-amber-300/30'
                     }`}
                   />
                 )}
@@ -106,8 +112,8 @@ export function ChessBoard({
                   />
                 )}
 
-                {/* Thin rank coordinate (1-8) on left edge */}
-                {col === 0 && (
+                {/* Thin rank coordinate (1-8 / 8-1) on left edge of screen */}
+                {displayCol === 0 && (
                   <span
                     style={{ color: coordColorHex }}
                     className="absolute top-[2px] left-[3px] text-[10px] leading-none font-semibold opacity-75 pointer-events-none"
@@ -116,8 +122,8 @@ export function ChessBoard({
                   </span>
                 )}
 
-                {/* Thin file coordinate (a-h) on bottom edge */}
-                {row === 7 && (
+                {/* Thin file coordinate (a-h / h-a) on bottom edge of screen */}
+                {displayRow === 7 && (
                   <span
                     style={{ color: coordColorHex }}
                     className="absolute bottom-[2px] right-[3px] text-[10px] leading-none font-semibold opacity-75 pointer-events-none"
@@ -126,7 +132,7 @@ export function ChessBoard({
                   </span>
                 )}
 
-                {/* Piece */}
+                {/* Piece (always upright regardless of board flip) */}
                 {displayPiece && (
                   <ChessPiece
                     type={displayPiece.type}

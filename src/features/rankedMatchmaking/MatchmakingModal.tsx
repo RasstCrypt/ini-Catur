@@ -1,4 +1,4 @@
-import { Coins, Home, Loader2, Lock, Swords, Trophy } from 'lucide-react';
+import { AlertCircle, Coins, Home, Loader2, Lock, Swords, Trophy } from 'lucide-react';
 import type { PlayerEconomyState } from '../../engine/economyRating';
 import type { RankedMatchSession } from './types';
 
@@ -19,6 +19,7 @@ export function MatchmakingModal({
 }: MatchmakingModalProps) {
   const isRanked = session.onlineMode === 'ranked';
   const stakeLabel = isRanked ? `${session.stake} 🪙` : '0 🪙 (Gratis)';
+  const hasErrorNotice = session.phase === 'disconnected_aborted' && Boolean(session.abortNotice);
 
   return (
     <div
@@ -62,10 +63,11 @@ export function MatchmakingModal({
           </button>
         </div>
 
-        {/* Notice after disconnect during matchmaking */}
+        {/* Notice after disconnect / offline error during matchmaking */}
         {session.abortNotice && (
-          <div className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs text-amber-200 leading-snug">
-            {session.abortNotice}
+          <div className="px-3 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs text-amber-200 leading-snug flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{session.abortNotice}</span>
           </div>
         )}
 
@@ -90,22 +92,31 @@ export function MatchmakingModal({
           </span>
         </div>
 
-        {/* Searching / Timeout Body */}
-        {session.phase === 'timeout_options' ? (
+        {/* Searching / Timeout / Error Body */}
+        {hasErrorNotice ? (
+          <div className="p-4 rounded-xl bg-[#13171C] border border-red-500/30 text-center space-y-2">
+            <div className="text-sm font-bold text-white">
+              Pencarian Tidak Dapat Dilanjutkan
+            </div>
+            <p className="text-xs text-[#9AA4B2]">
+              Kamu tetap dapat memainkan mode Offline (Play vs AI atau Play PvP 1 Perangkat).
+            </p>
+          </div>
+        ) : session.phase === 'timeout_options' ? (
           <div className="p-4 rounded-xl bg-[#13171C] border border-amber-400/35 text-center space-y-2.5">
             <div className="text-sm font-bold text-white">
               Belum Menemukan Lawan (30 Detik)
             </div>
             <p className="text-xs text-[#9AA4B2]">
-              Belum ada pemain lain di rentang ±200 ({isRanked ? 'Ranked' : 'Casual'} ·{' '}
-              {stakeLabel} · {session.timeMode}).
+              Belum ada pemain lain di antrean {isRanked ? 'Ranked' : 'Casual'} ({stakeLabel}).
+              Lanjutkan menunggu pemain sungguhan?
             </p>
             <button
               type="button"
               onClick={onContinueExpandedSearch}
               className="w-full min-h-[40px] rounded-xl bg-amber-400 hover:bg-amber-300 text-[#14171A] text-xs font-bold cursor-pointer"
             >
-              Perluas Rentang (±300) &amp; Lanjut Cari
+              Lanjut Cari Pemain Online
             </button>
           </div>
         ) : (
@@ -120,23 +131,23 @@ export function MatchmakingModal({
               Mencari Pemain Lain ({isRanked ? 'Ranked' : 'Casual'})...
             </div>
             <p className="text-xs text-[#9AA4B2] font-clock">
-              Rentang Rating: ±{session.ratingRange} · Waktu cari: {session.elapsedSec}d
+              Antrean Real-Time · Waktu cari: {session.elapsedSec}d
             </p>
             <p className="text-[11px] text-[#7D8794]">
-              {session.elapsedSec < 10
-                ? 'Rentang ±100 (melebar ke ±200 pada 10 detik)'
-                : 'Rentang melebar ke ±200 (opsi lanjutan pada 30 detik)'}
+              Menunggu pemain sungguhan lain masuk (tanpa bot)
             </p>
           </div>
         )}
 
-        {/* Cancel Button */}
+        {/* Cancel / Back Button */}
         <button
           type="button"
           onClick={onCancelSearch}
           className="w-full min-h-[42px] rounded-xl bg-[#252B33] hover:bg-red-950/50 border border-white/10 hover:border-red-500/40 text-xs font-bold text-[#E5E7EB] cursor-pointer transition-colors"
         >
-          {isRanked && economy.lockedAmount > 0
+          {hasErrorNotice
+            ? 'Kembali'
+            : isRanked && economy.lockedAmount > 0
             ? 'Batalkan & Lepas Saldo Terkunci'
             : 'Batalkan'}
         </button>

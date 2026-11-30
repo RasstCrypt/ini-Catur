@@ -8,6 +8,7 @@ import {
   ShoppingBag,
   Smartphone,
   Star,
+  Trophy,
   User,
   Users,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface HomeScreenProps {
   onOpenShop: () => void;
   onOpenInventory: () => void;
   onOpenProfile: () => void;
+  onOpenLeaderboard: () => void;
   onOpenEvent: () => void;
   onWatchSafetyNetAd: () => void;
 }
@@ -55,6 +57,7 @@ export function HomeScreen({
   onOpenShop,
   onOpenInventory,
   onOpenProfile,
+  onOpenLeaderboard,
   onOpenEvent,
   onWatchSafetyNetAd,
 }: HomeScreenProps) {
@@ -68,7 +71,7 @@ export function HomeScreen({
       style={{ backgroundColor: equippedTheme.arenaBgHex }}
     >
       <main className="w-full max-w-[480px] h-[100dvh] max-h-[900px] px-3.5 py-2.5 sm:px-4 sm:py-3.5 flex flex-col justify-between gap-2 overflow-hidden">
-        {/* Top Header: Avatar, Styled Name, Title, Saldo, Rating + Shop/Inventory/Profil */}
+        {/* Top Header: Avatar, Styled Name, Title, Saldo, Rating + Shop/Inventory/Profil/Rank/Event */}
         <header className="space-y-2 shrink-0">
           <div
             className={`px-3 py-2.5 rounded-2xl border ${equippedTheme.accentBorderClass} flex items-center justify-between gap-2.5 shadow-sm`}
@@ -105,12 +108,12 @@ export function HomeScreen({
             </div>
           </div>
 
-          {/* Shop · Inventory · Profil · Event Navigation */}
-          <div className="flex items-center gap-1.5">
+          {/* Shop · Inventory · Profil · Rank · Event Navigation */}
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={onOpenShop}
-              className="flex-1 min-w-0 min-h-[40px] px-1.5 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[11px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
+              className="flex-1 min-w-0 min-h-[38px] px-1 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[10.5px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
             >
               <ShoppingBag className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
               <span className="truncate">Shop</span>
@@ -119,7 +122,7 @@ export function HomeScreen({
             <button
               type="button"
               onClick={onOpenInventory}
-              className="flex-1 min-w-0 min-h-[40px] px-1.5 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[11px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
+              className="flex-[1.2] min-w-0 min-h-[38px] px-1 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[10.5px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
             >
               <Package className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
               <span className="truncate">Inventory</span>
@@ -128,10 +131,20 @@ export function HomeScreen({
             <button
               type="button"
               onClick={onOpenProfile}
-              className="flex-1 min-w-0 min-h-[40px] px-1.5 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[11px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
+              className="flex-1 min-w-0 min-h-[38px] px-1 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[10.5px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
             >
               <User className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
               <span className="truncate">Profil</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenLeaderboard}
+              aria-label="Leaderboard Global"
+              className="flex-none shrink-0 min-h-[38px] px-2 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[10.5px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>Rank</span>
             </button>
 
             <button
@@ -142,7 +155,7 @@ export function HomeScreen({
                   ? 'Event (Hadiah Daily Check-in tersedia)'
                   : 'Event'
               }
-              className="relative flex-none shrink-0 min-h-[40px] px-2.5 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[11px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
+              className="relative flex-none shrink-0 min-h-[38px] px-2 rounded-xl border border-white/10 bg-[#1C2229] hover:bg-[#252D36] active:scale-[0.99] text-[10.5px] sm:text-xs font-bold text-white flex items-center justify-center gap-1 transition-all cursor-pointer"
             >
               <Gift className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
               <span>Event</span>

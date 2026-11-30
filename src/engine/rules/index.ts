@@ -25,6 +25,7 @@ export * from './types';
 export * from './constants';
 export * from './moves';
 export * from './draw';
+export * from './fen';
 
 export function createInitialGameState(): GameState {
   const board = createInitialBoard();

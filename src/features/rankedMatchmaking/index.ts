@@ -5,15 +5,6 @@ import type { RankedMatchSession, RankedOpponent } from './types';
 
 export * from './types';
 
-const OPPONENT_NAMES = [
-  'BimaSakti',
-  'RakaTaktik',
-  'SuryaGambit',
-  'DinaCatur',
-  'Naufal99',
-  'KudaPutih_ID',
-];
-
 export function createIdleRankedSession(
   stake: RankedStake = 10,
   timeMode: RankedTimeControlId = '10+2',
@@ -47,22 +38,8 @@ export function startRankedSearchSession(
     ratingRange: 100,
     vsCountdownSec: 3,
     opponent: null,
-    localColor: Math.random() < 0.5 ? 'w' : 'b',
+    localColor: 'w',
     abortNotice: null,
-  };
-}
-
-export function createMatchedOpponent(
-  playerRating: number,
-  range: 100 | 200 | 300
-): RankedOpponent {
-  const offset = Math.floor((Math.random() * 2 - 1) * range);
-  const rating = Math.max(100, playerRating + offset);
-  const name = OPPONENT_NAMES[Math.floor(Math.random() * OPPONENT_NAMES.length)];
-  return {
-    name,
-    rating,
-    title: 'Pemain',
   };
 }
 
@@ -107,21 +84,24 @@ export function continueExpandedSearch(
 
 export function enterVsScreen(
   session: RankedMatchSession,
-  playerRating: number,
-  forcedColor?: Color
+  opponent: RankedOpponent,
+  forcedColor: Color,
+  matchedTimeMode?: RankedTimeControlId
 ): RankedMatchSession {
   return {
     ...session,
     phase: 'vs_screen',
     vsCountdownSec: 3,
-    opponent: createMatchedOpponent(playerRating, session.ratingRange),
-    localColor: forcedColor ?? session.localColor,
+    opponent,
+    localColor: forcedColor,
+    timeMode: matchedTimeMode ?? session.timeMode,
     abortNotice: null,
   };
 }
 
 export function abortMatchmakingOnDisconnect(
-  session: RankedMatchSession
+  session: RankedMatchSession,
+  customMessage?: string
 ): RankedMatchSession {
   return {
     ...session,
@@ -130,6 +110,7 @@ export function abortMatchmakingOnDisconnect(
     ratingRange: 100,
     opponent: null,
     abortNotice:
+      customMessage ??
       'Koneksi terputus saat matchmaking — pencarian dibatalkan, saldo terkunci dilepas 100%, rating +0.',
   };
 }

@@ -63,9 +63,12 @@ import {
   TIME_CONTROLS,
   applyMoveToState,
   createInitialGameState,
+  fenToGameState,
+  gameStateToFen,
   getLegalMovesFrom,
   opponentOf,
   resolveTimeoutResult,
+  START_FEN,
 } from './engine/rules';
 import type {
   Color,
@@ -79,17 +82,14 @@ import type {
 import { FriendsLobbyModal } from './features/friendsLobby/FriendsLobbyModal';
 import {
   advanceFriendsRoomTimers,
-  createFriendsRoom,
   getNextRematchLocalColor,
-  guestLeavesRoom,
-  hostLeavesRoomBeforeStart,
-  startFriendsGame,
 } from './features/friendsLobby';
-import type { FriendsColorPreference, FriendsRoom } from './features/friendsLobby';
+import type { FriendsRoom } from './features/friendsLobby';
 import { MatchmakingModal } from './features/rankedMatchmaking/MatchmakingModal';
 import { OnlineModeSelectModal } from './features/rankedMatchmaking/OnlineModeSelectModal';
 import { VsScreenOverlay } from './features/rankedMatchmaking/VsScreenOverlay';
 import {
+  abortMatchmakingOnDisconnect,
   advanceRankedSearchElapsed,
   continueExpandedSearch,
   createIdleRankedSession,
@@ -98,6 +98,7 @@ import {
 } from './features/rankedMatchmaking';
 import type { RankedMatchSession } from './features/rankedMatchmaking';
 import { AdWatchModal } from './features/homeQueueEconomy/AdWatchModal';
+import { AppUpdateModal } from './features/homeQueueEconomy/AppUpdateModal';
 import { EventModal } from './features/homeQueueEconomy/EventModal';
 import { HomePopupQueueModal } from './features/homeQueueEconomy/HomePopupQueueModal';
 import { HomeScreen } from './features/homeQueueEconomy/HomeScreen';
@@ -114,6 +115,7 @@ import type {
   DailyCheckInState,
   SimulatedAdPurpose,
 } from './features/homeQueueEconomy';
+import { LeaderboardModal } from './features/profileProgression/LeaderboardModal';
 import { ProfileModal } from './features/profileProgression/ProfileModal';
 import { StyledPlayerName } from './features/profileProgression/StyledPlayerName';
 import {
@@ -145,6 +147,28 @@ import type {
   InventoryState,
   ShopAdsState,
 } from './features/shopInventory';
+import type { OnlineMatchRow, PlayerRow } from './lib/supabase';
+import {
+  cancelFriendOnlineRoom,
+  cancelMatchmakingQueue,
+  checkAppReleaseUpdate,
+  createFriendOnlineRoom,
+  fetchLeaderboardData,
+  fetchMyQueueStatus,
+  fetchOnlineMatchById,
+  fetchPlayerById,
+  joinFriendOnlineRoom,
+  pushOnlineMatchFinish,
+  pushOnlineMatchMove,
+  rematchFriendOnlineRoom,
+  searchOrJoinOnlineMatch,
+  sendOnlineMatchHeartbeat,
+  subscribeOnlineMatch,
+  subscribeToMatchmakingQueue,
+  syncPlayerToSupabase,
+  updateFriendRoomTimeControl,
+} from './lib/supabaseService';
+import type { AppUpdateInfo, OnlineBroadcastEvent } from './lib/supabaseService';
 import { playChessSound } from './utils/sound';
 
 const INITIAL_CHAT_QUOTA: Record<Color, PlayerChatQuota> = {
@@ -220,15 +244,28 @@ export default function App() {
   const botJustCapturedRef = useRef(false);
   const closingSequenceTriggeredRef = useRef(false);
 
-  // Tahap 4 Friends Lobby, Ranked Matchmaking & Economy/Rating
+  // Tahap 4 & Supabase Realtime: Friends Lobby, Ranked/Casual Matchmaking, Leaderboard & Auto-Update
   const [economy, setEconomy] = useState<PlayerEconomyState>(initialSaved.economy);
   const [friendsRoom, setFriendsRoom] = useState<FriendsRoom | null>(null);
-  const [simJoinableRoom, setSimJoinableRoom] = useState<FriendsRoom>(() => ({
-    ...createFriendsRoom('10+2', 'random', 'guest'),
-    guest: null,
-  }));
   const [isFriendsModalOpen, setIsFriendsModalOpen] = useState(false);
+  const [isFriendsBusy, setIsFriendsBusy] = useState(false);
   const [friendsNotice, setFriendsNotice] = useState<string | null>(null);
+
+  const [onlineMatchId, setOnlineMatchId] = useState<string | null>(null);
+  const [onlineMatchRow, setOnlineMatchRow] = useState<OnlineMatchRow | null>(null);
+  const [friendOpponentMeta, setFriendOpponentMeta] = useState<{
+    name: string;
+    rating: number;
+    legendPermanent: boolean;
+  } | null>(null);
+
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
+  const [leaderboardTopPlayers, setLeaderboardTopPlayers] = useState<PlayerRow[]>([]);
+  const [leaderboardSelfEntry, setLeaderboardSelfEntry] = useState<PlayerRow | null>(null);
+  const [leaderboardSelfRank, setLeaderboardSelfRank] = useState<number | null>(null);
+  const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateInfo | null>(null);
 
   const [rankedSession, setRankedSession] = useState<RankedMatchSession>(() =>
     createIdleRankedSession(10, '10+2', 'ranked')
@@ -243,6 +280,10 @@ export default function App() {
   } | null>(null);
   const rankedSettledRef = useRef(false);
   const nonRankedSettledRef = useRef(false);
+  const opponentLastSeenLocalMsRef = useRef<number>(Date.now());
+  const prevOpponentServerSeenRef = useRef<string | null>(null);
+  const matchBroadcastRef = useRef<((event: OnlineBroadcastEvent) => void) | null>(null);
+  const searchActiveRef = useRef(false);
 
   const [isRankedExitConfirmOpen, setIsRankedExitConfirmOpen] = useState(false);
 
@@ -264,6 +305,10 @@ export default function App() {
   const botColorRef = useRef(botColor);
   botColorRef.current = botColor;
 
+  const isOnlineRealtimeMatch =
+    Boolean(onlineMatchId) &&
+    (gameMode === 'casual' || gameMode === 'ranked' || gameMode === 'friends');
+
   const effectiveResult: MatchResult = overrideResult ?? gameState.result;
   const isUnlimited = TIME_CONTROLS[timeMode].initialMs === null;
   const isPlaying = effectiveResult.status === 'playing';
@@ -272,8 +317,18 @@ export default function App() {
   const legalMoves = useMemo<LegalMove[]>(() => {
     if (!selectedSquare || !isPlaying || pendingPromotion) return [];
     if (gameMode === 'vs_ai' && gameState.turn === botColor) return [];
+    if (isOnlineRealtimeMatch && gameState.turn !== localPlayer) return [];
     return getLegalMovesFrom(gameState, selectedSquare.row, selectedSquare.col);
-  }, [gameState, selectedSquare, isPlaying, pendingPromotion, gameMode, botColor]);
+  }, [
+    gameState,
+    selectedSquare,
+    isPlaying,
+    pendingPromotion,
+    gameMode,
+    botColor,
+    isOnlineRealtimeMatch,
+    localPlayer,
+  ]);
 
   const resetMatch = useCallback(
     (nextConfig?: {
@@ -392,7 +447,17 @@ export default function App() {
     });
   }, [economy, profile, inventory, shopAds, checkIn, welcomeClaimed, wniChatEnabled]);
 
-  // Settle Online (Casual & Ranked) economy, rating & stats when match finishes
+  // Startup: sync player profile to Supabase (when online) & check APK Auto-Update
+  useEffect(() => {
+    void syncPlayerToSupabase(initialSaved.profile, initialSaved.economy.rating);
+    void checkAppReleaseUpdate().then((update) => {
+      if (update) {
+        setAppUpdateInfo(update);
+      }
+    });
+  }, [initialSaved.profile, initialSaved.economy.rating]);
+
+  // Settle Online (Casual & Ranked) economy, rating & stats when match finishes + sync to Supabase
   useEffect(() => {
     if ((gameMode !== 'ranked' && gameMode !== 'casual') || isPlaying || rankedSettledRef.current) {
       return;
@@ -415,14 +480,14 @@ export default function App() {
     }
 
     const settled = settleOnlineMatchEconomy(economy, gameMode, rankedSession.stake, outcome);
+    const updatedProfile = recordMatchStats(profile, {
+      outcome,
+      isRanked: isRankedMode,
+      newRating: settled.economy.rating,
+    });
+
     setEconomy(settled.economy);
-    setProfile((prev) =>
-      recordMatchStats(prev, {
-        outcome,
-        isRanked: isRankedMode,
-        newRating: settled.economy.rating,
-      })
-    );
+    setProfile(updatedProfile);
     setRankedSummary({
       mode: gameMode,
       breakdown: settled.breakdown,
@@ -430,7 +495,8 @@ export default function App() {
       newBalance: settled.economy.balance,
     });
     setRankedSession((prev) => ({ ...prev, phase: 'idle' }));
-  }, [gameMode, isPlaying, effectiveResult, localPlayer, rankedSession.stake, economy]);
+    void syncPlayerToSupabase(updatedProfile, settled.economy.rating);
+  }, [gameMode, isPlaying, effectiveResult, localPlayer, rankedSession.stake, economy, profile]);
 
   // Record Vs AI / Friends match stats (without touching rating, coins, or Ranked streak)
   useEffect(() => {
@@ -457,14 +523,16 @@ export default function App() {
       outcome = effectiveResult.winner === localPlayer ? 'win' : 'loss';
     }
 
-    setProfile((prev) =>
-      recordMatchStats(prev, {
-        outcome,
-        isRanked: false,
-        newRating: economy.rating,
-      })
-    );
-  }, [gameMode, isPlaying, effectiveResult, localPlayer, economy.rating]);
+    const updatedProfile = recordMatchStats(profile, {
+      outcome,
+      isRanked: false,
+      newRating: economy.rating,
+    });
+    setProfile(updatedProfile);
+    if (gameMode === 'friends' && onlineMatchId) {
+      void syncPlayerToSupabase(updatedProfile, economy.rating);
+    }
+  }, [gameMode, isPlaying, effectiveResult, localPlayer, economy.rating, profile, onlineMatchId]);
 
   // Automatically close chat/popups when match finishes & handle WNI 2s closing bubble
   useEffect(() => {
@@ -516,32 +584,100 @@ export default function App() {
   useEffect(() => {
     if (!friendsRoom) return;
     if (friendsRoom.status === 'expired') {
+      if (onlineMatchId) {
+        void cancelFriendOnlineRoom(onlineMatchId);
+        setOnlineMatchId(null);
+        setOnlineMatchRow(null);
+      }
       setFriendsNotice(`Room ${friendsRoom.code} kedaluwarsa karena kosong selama 5 menit.`);
     } else if (friendsRoom.status === 'deleted') {
       setFriendsNotice(`Room ${friendsRoom.code} dihapus otomatis setelah 30 detik kosong.`);
     }
-  }, [friendsRoom?.code, friendsRoom?.status]);
+  }, [friendsRoom?.code, friendsRoom?.status, onlineMatchId]);
 
-  // Ranked Matchmaking Search Ticker
+  // Real-Time Online Matchmaking Search Ticker (elapsed timer only — NO bots)
   useEffect(() => {
     if (rankedSession.phase !== 'searching') return;
 
     const timer = window.setInterval(() => {
       setRankedSession((prev) => {
         if (prev.phase !== 'searching') return prev;
-        const next = advanceRankedSearchElapsed(prev, 1);
-        // Auto-match cleanly at 5s during live preview unless paused at timeout_options
-        if (next.phase === 'searching' && next.elapsedSec === 5) {
-          return enterVsScreen(next, economy.rating);
-        }
-        return next;
+        return advanceRankedSearchElapsed(prev, 1);
       });
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [rankedSession.phase, economy.rating]);
+  }, [rankedSession.phase]);
 
-  // Ranked 3-Second Non-Skippable VS Screen Countdown
+  // Helper: Enter Online Match from Supabase online_matches row
+  const handleMatchedFromQueue = useCallback(
+    async (matchId: string) => {
+      if (!searchActiveRef.current) return;
+      const match = await fetchOnlineMatchById(matchId);
+      if (!match || !searchActiveRef.current) return;
+
+      searchActiveRef.current = false;
+      const myColor: Color = match.white_player_id === profile.playerId ? 'w' : 'b';
+      const oppId = myColor === 'w' ? match.black_player_id : match.white_player_id;
+      const oppPlayer = oppId ? await fetchPlayerById(oppId) : null;
+
+      await cancelMatchmakingQueue(profile.playerId);
+
+      setOnlineMatchId(match.id);
+      setOnlineMatchRow(match);
+      opponentLastSeenLocalMsRef.current = Date.now();
+      prevOpponentServerSeenRef.current =
+        myColor === 'w' ? match.black_last_seen : match.white_last_seen;
+
+      const matchedTime: RankedTimeControlId =
+        match.time_control === '5+2' || match.time_control === '3+2'
+          ? match.time_control
+          : '10+2';
+
+      setRankedSession((prev) =>
+        enterVsScreen(
+          prev,
+          {
+            name: oppPlayer?.username ?? 'Pemain Online',
+            rating: oppPlayer?.rating ?? 1000,
+            title: oppPlayer?.active_title ?? 'NEWBIE',
+          },
+          myColor,
+          matchedTime
+        )
+      );
+    },
+    [profile.playerId]
+  );
+
+  // Real-Time Queue Listener + 3s Backup Poll while searching in matchmaking_queue
+  useEffect(() => {
+    if (
+      rankedSession.phase !== 'searching' &&
+      rankedSession.phase !== 'timeout_options'
+    ) {
+      return;
+    }
+
+    const unsubscribe = subscribeToMatchmakingQueue(profile.playerId, (matchId) => {
+      void handleMatchedFromQueue(matchId);
+    });
+
+    const backupPoll = window.setInterval(() => {
+      void fetchMyQueueStatus(profile.playerId).then((row) => {
+        if (row && row.status === 'matched' && row.match_id) {
+          void handleMatchedFromQueue(row.match_id);
+        }
+      });
+    }, 3000);
+
+    return () => {
+      unsubscribe();
+      window.clearInterval(backupPoll);
+    };
+  }, [rankedSession.phase, profile.playerId, handleMatchedFromQueue]);
+
+  // Ranked / Casual 3-Second Non-Skippable VS Screen Countdown
   useEffect(() => {
     if (rankedSession.phase !== 'vs_screen') return;
 
@@ -583,7 +719,7 @@ export default function App() {
   ]);
 
   const commitMove = useCallback(
-    (move: LegalMove, promotionPiece: PromotionPieceType = 'q') => {
+    (move: LegalMove, promotionPiece: PromotionPieceType = 'q', fromRemote = false) => {
       const current = gameStateRef.current;
       if (current.result.status !== 'playing') return;
 
@@ -623,8 +759,20 @@ export default function App() {
       } else {
         playChessSound('move');
       }
+
+      // Sync move immediately to Supabase online_matches if this is a local move in an online game
+      if (!fromRemote && isOnlineRealtimeMatch && onlineMatchId) {
+        const nextResult: MatchResult = nextState.result;
+        void pushOnlineMatchMove({
+          matchId: onlineMatchId,
+          fen: gameStateToFen(nextState),
+          lastMove: { from: move.from, to: move.to },
+          turn: nextState.turn,
+          result: nextResult,
+        });
+      }
     },
-    []
+    [isOnlineRealtimeMatch, onlineMatchId]
   );
 
   // Trigger AI move in background Web Worker when in Vs AI mode
@@ -731,8 +879,20 @@ export default function App() {
           if (prev === null) return null;
           const next = Math.max(0, prev - elapsed);
           if (next === 0) {
-            setGameState((gs) => resolveTimeoutResult(gs, 'w'));
+            const nextState = resolveTimeoutResult(gameStateRef.current, 'w');
+            setGameState(nextState);
             playChessSound('end');
+            if (isOnlineRealtimeMatch && onlineMatchId) {
+              void pushOnlineMatchFinish({
+                matchId: onlineMatchId,
+                winnerColor:
+                  nextState.result.status === 'timeout' ? nextState.result.winner : null,
+                endReason:
+                  nextState.result.status === 'timeout'
+                    ? 'timeout'
+                    : 'timeout_insufficient_material',
+              });
+            }
           }
           return next;
         });
@@ -741,8 +901,20 @@ export default function App() {
           if (prev === null) return null;
           const next = Math.max(0, prev - elapsed);
           if (next === 0) {
-            setGameState((gs) => resolveTimeoutResult(gs, 'b'));
+            const nextState = resolveTimeoutResult(gameStateRef.current, 'b');
+            setGameState(nextState);
             playChessSound('end');
+            if (isOnlineRealtimeMatch && onlineMatchId) {
+              void pushOnlineMatchFinish({
+                matchId: onlineMatchId,
+                winnerColor:
+                  nextState.result.status === 'timeout' ? nextState.result.winner : null,
+                endReason:
+                  nextState.result.status === 'timeout'
+                    ? 'timeout'
+                    : 'timeout_insufficient_material',
+              });
+            }
           }
           return next;
         });
@@ -750,7 +922,7 @@ export default function App() {
     }, 100);
 
     return () => window.clearInterval(timer);
-  }, [isInBoardPlay, isUnlimited, pendingPromotion, gameState.turn]);
+  }, [isInBoardPlay, isUnlimited, pendingPromotion, gameState.turn, isOnlineRealtimeMatch, onlineMatchId]);
 
   // Promotion Phase 1: 0.5s pause
   useEffect(() => {
@@ -842,9 +1014,279 @@ export default function App() {
     return () => window.clearTimeout(timerId);
   }, [gameMode, isPlaying, drawOffer, localPlayer, botColor, botLevel, moveCounts]);
 
-  // Disconnect 30-second timer (1v1 / Friends / Ranked in-game)
+  // Real-Time Online Match Subscription (Casual, Ranked & Friend Room) + Broadcast Chat/Draw
+  useEffect(() => {
+    if (!onlineMatchId) {
+      matchBroadcastRef.current = null;
+      return;
+    }
+
+    const handleIncomingMatchRow = async (row: OnlineMatchRow) => {
+      setOnlineMatchRow(row);
+
+      // 1. Waiting Friend Room -> Guest joined & game turned active
+      if (
+        row.mode === 'friend' &&
+        row.status === 'active' &&
+        row.black_player_id &&
+        activeScreen === 'home'
+      ) {
+        const guestPlayer = await fetchPlayerById(row.black_player_id);
+        const guestName = guestPlayer?.username ?? 'Teman';
+        setFriendOpponentMeta({
+          name: guestName,
+          rating: guestPlayer?.rating ?? 1000,
+          legendPermanent: Boolean(guestPlayer?.legend_permanent),
+        });
+        setFriendsRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                timeMode: row.time_control,
+                guest: { name: guestName, present: true },
+                status: 'playing',
+                assignedLocalColor: 'w',
+                gameNumber: Math.max(1, prev.gameNumber + 1),
+              }
+            : null
+        );
+        opponentLastSeenLocalMsRef.current = Date.now();
+        prevOpponentServerSeenRef.current = row.black_last_seen;
+        setIsFriendsModalOpen(false);
+        setFriendsNotice(null);
+        setActiveScreen('game');
+        resetMatch({
+          mode: 'friends',
+          humanColor: 'w',
+          timeMode: row.time_control,
+        });
+        return;
+      }
+
+      // 2. Host cancelled waiting friend room
+      if (row.mode === 'friend' && row.status === 'cancelled' && activeScreen === 'home') {
+        setFriendsRoom(null);
+        setOnlineMatchId(null);
+        setOnlineMatchRow(null);
+        return;
+      }
+
+      // 3. Friend Rematch triggered (status active & START_FEN after previous game ended)
+      if (
+        row.mode === 'friend' &&
+        row.status === 'active' &&
+        row.fen === START_FEN &&
+        gameStateRef.current.result.status !== 'playing'
+      ) {
+        const newLocalColor: Color =
+          row.white_player_id === profile.playerId ? 'w' : 'b';
+        opponentLastSeenLocalMsRef.current = Date.now();
+        prevOpponentServerSeenRef.current =
+          newLocalColor === 'w' ? row.black_last_seen : row.white_last_seen;
+        setFriendsRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'playing',
+                assignedLocalColor: newLocalColor,
+                gameNumber: prev.gameNumber + 1,
+              }
+            : null
+        );
+        resetMatch({
+          mode: 'friends',
+          humanColor: newLocalColor,
+          timeMode: row.time_control,
+        });
+        return;
+      }
+
+      // 4. Refresh opponent heartbeat timestamp when opponent seen timestamp changes
+      const myColorInRow: Color =
+        row.white_player_id === profile.playerId ? 'w' : 'b';
+      const oppLastSeen =
+        myColorInRow === 'w' ? row.black_last_seen : row.white_last_seen;
+      if (oppLastSeen && oppLastSeen !== prevOpponentServerSeenRef.current) {
+        prevOpponentServerSeenRef.current = oppLastSeen;
+        opponentLastSeenLocalMsRef.current = Date.now();
+      }
+
+      // 5. Sync Board FEN if remote move arrived
+      const localFen = gameStateToFen(gameStateRef.current);
+      if (row.fen && row.fen !== localFen) {
+        opponentLastSeenLocalMsRef.current = Date.now();
+        const reconstructed = fenToGameState(
+          row.fen,
+          row.last_move ?? null,
+          gameStateRef.current.positionCounts
+        );
+        const cfg = TIME_CONTROLS[row.time_control ?? timeModeRef.current];
+        const oppColor = opponentOf(myColorInRow);
+        if (cfg.initialMs !== null && cfg.incrementMs > 0 && reconstructed.result.status === 'playing') {
+          if (oppColor === 'w') {
+            setWhiteTimeMs((prev) => (prev !== null ? prev + cfg.incrementMs : null));
+          } else {
+            setBlackTimeMs((prev) => (prev !== null ? prev + cfg.incrementMs : null));
+          }
+        }
+        setMoveCounts((prev) => ({
+          ...prev,
+          [oppColor]: prev[oppColor] + 1,
+        }));
+        setGameState(reconstructed);
+        setSelectedSquare(null);
+        setPendingPromotion(null);
+
+        if (reconstructed.result.status !== 'playing') {
+          playChessSound('end');
+        } else if (reconstructed.inCheck) {
+          playChessSound('check');
+        } else {
+          playChessSound('move');
+        }
+      }
+
+      // 6. Sync Remote Match Finish (resign, disconnect_forfeit, draw_agreement, timeout)
+      if (row.status === 'finished' && overrideResult === null) {
+        const gsStatus = gameStateRef.current.result.status;
+        if (gsStatus === 'playing') {
+          if (row.end_reason === 'resign' && row.winner_color) {
+            setOverrideResult(createResignResult(opponentOf(row.winner_color)));
+            playChessSound('end');
+          } else if (row.end_reason === 'disconnect_forfeit' && row.winner_color) {
+            setOverrideResult({
+              status: 'disconnect_forfeit',
+              winner: row.winner_color,
+              disconnectedSide: opponentOf(row.winner_color),
+            });
+            playChessSound('end');
+          } else if (row.end_reason === 'draw_agreement') {
+            setOverrideResult(createAgreedDrawResult());
+            playChessSound('end');
+          } else if (row.end_reason === 'timeout' && row.winner_color) {
+            setOverrideResult({
+              status: 'timeout',
+              winner: row.winner_color,
+            });
+            playChessSound('end');
+          } else if (row.end_reason === 'timeout_insufficient_material') {
+            setOverrideResult({
+              status: 'draw',
+              reason: 'timeout_insufficient_material',
+            });
+            playChessSound('end');
+          }
+        }
+      }
+    };
+
+    const { sendBroadcast, unsubscribe } = subscribeOnlineMatch({
+      matchId: onlineMatchId,
+      onRowUpdate: (row) => {
+        void handleIncomingMatchRow(row);
+      },
+      onBroadcastEvent: (event) => {
+        if (event.type === 'chat') {
+          if (event.sender !== localPlayer && !isOpponentMuted) {
+            const now = Date.now();
+            setChatBubbles((prev) => ({
+              ...prev,
+              [event.sender]: { id: now + Math.random(), sender: event.sender, text: event.text },
+            }));
+          }
+        } else if (event.type === 'draw_offer') {
+          if (event.from !== localPlayer) {
+            setDrawOffer({
+              from: event.from,
+              remainingSec: DRAW_OFFER_TIMEOUT_SEC,
+            });
+          }
+        } else if (event.type === 'draw_accept') {
+          setDrawOffer(null);
+          setOverrideResult(createAgreedDrawResult());
+          playChessSound('end');
+        } else if (event.type === 'draw_reject') {
+          setDrawOffer(null);
+          setDrawCooldownUntilMove((prev) =>
+            applyDrawRejectionCooldown(localPlayer, moveCounts, prev)
+          );
+        }
+      },
+    });
+
+    matchBroadcastRef.current = sendBroadcast;
+
+    return () => {
+      matchBroadcastRef.current = null;
+      unsubscribe();
+    };
+  }, [
+    onlineMatchId,
+    activeScreen,
+    profile.playerId,
+    resetMatch,
+    localPlayer,
+    isOpponentMuted,
+    moveCounts,
+    overrideResult,
+  ]);
+
+  // Online 8-Second Heartbeat & 30-Second Opponent Disconnect Detector
+  useEffect(() => {
+    if (
+      activeScreen !== 'game' ||
+      !isPlaying ||
+      !isOnlineRealtimeMatch ||
+      !onlineMatchId
+    ) {
+      return;
+    }
+
+    opponentLastSeenLocalMsRef.current = Date.now();
+    void sendOnlineMatchHeartbeat({ matchId: onlineMatchId, color: localPlayer });
+
+    const heartbeatTimer = window.setInterval(() => {
+      void sendOnlineMatchHeartbeat({ matchId: onlineMatchId, color: localPlayer });
+    }, 8000);
+
+    const disconnectCheckTimer = window.setInterval(() => {
+      const silentMs = Date.now() - opponentLastSeenLocalMsRef.current;
+      const oppColor = opponentOf(localPlayer);
+
+      if (silentMs >= 30_000) {
+        setOverrideResult({
+          status: 'disconnect_forfeit',
+          winner: localPlayer,
+          disconnectedSide: oppColor,
+        });
+        playChessSound('end');
+        void pushOnlineMatchFinish({
+          matchId: onlineMatchId,
+          winnerColor: localPlayer,
+          endReason: 'disconnect_forfeit',
+        });
+        return;
+      }
+
+      setDisconnectState((prev) => ({
+        ...prev,
+        [oppColor]: {
+          connected: silentMs < 10_000,
+          remainingMs: Math.max(0, 30_000 - silentMs),
+          hasActiveTimer: silentMs >= 10_000,
+        },
+      }));
+    }, 1000);
+
+    return () => {
+      window.clearInterval(heartbeatTimer);
+      window.clearInterval(disconnectCheckTimer);
+    };
+  }, [activeScreen, isPlaying, isOnlineRealtimeMatch, onlineMatchId, localPlayer]);
+
+  // Disconnect 30-second timer (Local 1v1 fallback tracking)
   const hasDisconnectTracking =
-    gameMode !== 'vs_ai' &&
+    gameMode === 'local_1v1' &&
     (!disconnectState.w.connected ||
       !disconnectState.b.connected ||
       disconnectState.w.hasActiveTimer ||
@@ -908,6 +1350,7 @@ export default function App() {
     (row: number, col: number) => {
       if (!isPlaying || pendingPromotion) return;
       if (gameMode === 'vs_ai' && gameState.turn === botColor) return;
+      if (isOnlineRealtimeMatch && gameState.turn !== localPlayer) return;
 
       if (selectedSquare) {
         const chosenMove = legalMoves.find((m) => m.to.row === row && m.to.col === col);
@@ -935,7 +1378,11 @@ export default function App() {
       }
 
       const clickedPiece = gameState.board[row][col];
-      if (clickedPiece && clickedPiece.color === gameState.turn) {
+      if (
+        clickedPiece &&
+        clickedPiece.color === gameState.turn &&
+        (!isOnlineRealtimeMatch || clickedPiece.color === localPlayer)
+      ) {
         if (selectedSquare && selectedSquare.row === row && selectedSquare.col === col) {
           setSelectedSquare(null);
         } else {
@@ -950,6 +1397,8 @@ export default function App() {
       pendingPromotion,
       gameMode,
       botColor,
+      isOnlineRealtimeMatch,
+      localPlayer,
       botLevel,
       easyAutoPromoteQueen,
       selectedSquare,
@@ -984,14 +1433,25 @@ export default function App() {
       from: localPlayer,
       remainingSec: DRAW_OFFER_TIMEOUT_SEC,
     });
-  }, [localPlayer, moveCounts, drawCooldownUntilMove, drawOffer, isPlaying]);
+    if (isOnlineRealtimeMatch) {
+      matchBroadcastRef.current?.({ type: 'draw_offer', from: localPlayer });
+    }
+  }, [localPlayer, moveCounts, drawCooldownUntilMove, drawOffer, isPlaying, isOnlineRealtimeMatch]);
 
   const handleAcceptDraw = useCallback(() => {
     if (!isPlaying || !drawOffer) return;
     setDrawOffer(null);
     setOverrideResult(createAgreedDrawResult());
     playChessSound('end');
-  }, [isPlaying, drawOffer]);
+    if (isOnlineRealtimeMatch && onlineMatchId) {
+      matchBroadcastRef.current?.({ type: 'draw_accept', by: localPlayer });
+      void pushOnlineMatchFinish({
+        matchId: onlineMatchId,
+        winnerColor: null,
+        endReason: 'draw_agreement',
+      });
+    }
+  }, [isPlaying, drawOffer, isOnlineRealtimeMatch, onlineMatchId, localPlayer]);
 
   const handleRejectDraw = useCallback(() => {
     if (!isPlaying || !drawOffer) return;
@@ -1000,7 +1460,10 @@ export default function App() {
     setDrawCooldownUntilMove((prev) =>
       applyDrawRejectionCooldown(proposer, moveCounts, prev)
     );
-  }, [isPlaying, drawOffer, moveCounts]);
+    if (isOnlineRealtimeMatch) {
+      matchBroadcastRef.current?.({ type: 'draw_reject', by: localPlayer });
+    }
+  }, [isPlaying, drawOffer, moveCounts, isOnlineRealtimeMatch, localPlayer]);
 
   const handleConfirmResign = useCallback(() => {
     if (!isPlaying || !resignConfirm) return;
@@ -1008,7 +1471,14 @@ export default function App() {
     setResignConfirm(null);
     setOverrideResult(res);
     playChessSound('end');
-  }, [isPlaying, resignConfirm]);
+    if (isOnlineRealtimeMatch && onlineMatchId) {
+      void pushOnlineMatchFinish({
+        matchId: onlineMatchId,
+        winnerColor: opponentOf(resignConfirm.side),
+        endReason: 'resign',
+      });
+    }
+  }, [isPlaying, resignConfirm, isOnlineRealtimeMatch, onlineMatchId]);
 
   const sendQuickChat = useCallback(
     (sender: Color, text: string) => {
@@ -1035,123 +1505,258 @@ export default function App() {
         }));
       }
 
+      if (isOnlineRealtimeMatch && sender === localPlayer) {
+        matchBroadcastRef.current?.({ type: 'chat', sender, text });
+      }
+
       if (sender === localPlayer) {
         setIsChatOpen(false);
       }
     },
-    [isPlaying, chatQuota, botColor, localPlayer, isOpponentMuted]
+    [isPlaying, chatQuota, botColor, localPlayer, isOpponentMuted, isOnlineRealtimeMatch]
   );
 
-  // Friends Lobby Handlers
-  const handleCreateFriendsRoom = useCallback((newRoom: FriendsRoom) => {
-    setFriendsNotice(null);
-    setFriendsRoom(newRoom);
-  }, []);
-
-  const handleJoinRoomByCode = useCallback(
-    (code: string) => {
+  // Friends Lobby Handlers (Real-Time Supabase online_matches)
+  const handleCreateFriendsRoom = useCallback(
+    async (selectedTime: TimeControlId) => {
       setFriendsNotice(null);
-      const target = friendsRoom ?? simJoinableRoom;
-      if (target.code !== code) return;
+      setIsFriendsBusy(true);
+      const res = await createFriendOnlineRoom({
+        profile,
+        rating: economy.rating,
+        timeControl: selectedTime,
+      });
+      setIsFriendsBusy(false);
+
+      if (!res.ok) {
+        setFriendsNotice(res.error);
+        return;
+      }
+
+      setOnlineMatchId(res.match.id);
+      setOnlineMatchRow(res.match);
+      setFriendOpponentMeta(null);
       setFriendsRoom({
-        ...target,
-        localRole: 'guest',
-        host: { name: 'Teman (Host)', present: true },
-        guest: { name: 'Kamu (Tamu)', present: true },
+        code: res.match.room_code ?? '',
+        host: { name: profile.playerName, present: true },
+        guest: null,
+        timeMode: res.match.time_control,
+        colorPreference: 'w',
+        status: 'waiting',
+        emptyExpireRemainingMs: 5 * 60 * 1000,
+        bothLeftDeleteRemainingMs: null,
+        localRole: 'host',
+        assignedLocalColor: 'w',
+        gameNumber: 0,
       });
     },
-    [friendsRoom, simJoinableRoom]
+    [profile, economy.rating]
+  );
+
+  const handleJoinRoomByCode = useCallback(
+    async (code: string) => {
+      setFriendsNotice(null);
+      setIsFriendsBusy(true);
+      const res = await joinFriendOnlineRoom({
+        roomCode: code,
+        profile,
+        rating: economy.rating,
+      });
+      setIsFriendsBusy(false);
+
+      if (!res.ok) {
+        setFriendsNotice(res.error);
+        return;
+      }
+
+      const hostName = res.hostPlayer?.username ?? 'Teman (Host)';
+      setOnlineMatchId(res.match.id);
+      setOnlineMatchRow(res.match);
+      setFriendOpponentMeta({
+        name: hostName,
+        rating: res.hostPlayer?.rating ?? 1000,
+        legendPermanent: Boolean(res.hostPlayer?.legend_permanent),
+      });
+      opponentLastSeenLocalMsRef.current = Date.now();
+      prevOpponentServerSeenRef.current = res.match.white_last_seen;
+
+      setFriendsRoom({
+        code: res.match.room_code ?? code,
+        host: { name: hostName, present: true },
+        guest: { name: profile.playerName, present: true },
+        timeMode: res.match.time_control,
+        colorPreference: 'w',
+        status: 'playing',
+        emptyExpireRemainingMs: 5 * 60 * 1000,
+        bothLeftDeleteRemainingMs: null,
+        localRole: 'guest',
+        assignedLocalColor: 'b',
+        gameNumber: 1,
+      });
+      setIsFriendsModalOpen(false);
+      setActiveScreen('game');
+      resetMatch({
+        mode: 'friends',
+        humanColor: 'b',
+        timeMode: res.match.time_control,
+      });
+    },
+    [profile, economy.rating, resetMatch]
   );
 
   const handleUpdateFriendsLobbySettings = useCallback(
-    (nextTime: TimeControlId, nextColorPref: FriendsColorPreference) => {
-      setFriendsRoom((prev) =>
-        prev ? { ...prev, timeMode: nextTime, colorPreference: nextColorPref } : null
-      );
+    (nextTime: TimeControlId) => {
+      setFriendsRoom((prev) => (prev ? { ...prev, timeMode: nextTime } : null));
+      if (onlineMatchId) {
+        void updateFriendRoomTimeControl(onlineMatchId, nextTime);
+      }
     },
-    []
+    [onlineMatchId]
   );
 
-  const handleStartFriendsMatch = useCallback(() => {
-    if (!friendsRoom || !friendsRoom.guest?.present) return;
-    const started = startFriendsGame(friendsRoom);
-    setFriendsRoom(started);
-    setIsFriendsModalOpen(false);
-    setFriendsNotice(null);
-    setActiveScreen('game');
-    resetMatch({
-      mode: 'friends',
-      humanColor: started.assignedLocalColor ?? 'w',
-      timeMode: started.timeMode,
-    });
-  }, [friendsRoom, resetMatch]);
-
   const handleLeaveFriendsLobby = useCallback(() => {
-    if (!friendsRoom) return;
-    if (friendsRoom.localRole === 'host') {
-      const next = hostLeavesRoomBeforeStart(friendsRoom);
-      setFriendsRoom(next);
-      setFriendsNotice(
-        `Host keluar sebelum mulai — room ${next.code} dibubarkan total dan kode hangus.`
-      );
-    } else {
-      const next = guestLeavesRoom(friendsRoom);
-      // Keep the waiting room intact so re-entering the same 6-char code works
-      setSimJoinableRoom({ ...next, localRole: 'guest' });
-      setFriendsRoom(null);
-      setFriendsNotice(
-        `Kamu keluar dari room ${next.code}. Room tetap menunggu tamu baru dengan kode yang sama.`
-      );
+    if (onlineMatchId && friendsRoom?.localRole === 'host') {
+      void cancelFriendOnlineRoom(onlineMatchId);
     }
-  }, [friendsRoom]);
+    setOnlineMatchId(null);
+    setOnlineMatchRow(null);
+    setFriendOpponentMeta(null);
+    setFriendsRoom(null);
+    setFriendsNotice('Room dibatalkan.');
+  }, [onlineMatchId, friendsRoom?.localRole]);
 
-  const handleFriendsRematch = useCallback(() => {
-    if (!friendsRoom) return;
-    const nextGame = startFriendsGame(friendsRoom);
-    setFriendsRoom(nextGame);
+  const handleFriendsRematch = useCallback(async () => {
+    if (!onlineMatchRow || !friendsRoom) return;
+    const rematched = await rematchFriendOnlineRoom(onlineMatchRow);
+    if (!rematched) return;
+
+    const newLocalColor: Color =
+      rematched.white_player_id === profile.playerId ? 'w' : 'b';
+    setOnlineMatchRow(rematched);
+    opponentLastSeenLocalMsRef.current = Date.now();
+    prevOpponentServerSeenRef.current =
+      newLocalColor === 'w' ? rematched.black_last_seen : rematched.white_last_seen;
+
+    setFriendsRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: 'playing',
+            assignedLocalColor: newLocalColor,
+            gameNumber: prev.gameNumber + 1,
+          }
+        : null
+    );
     resetMatch({
       mode: 'friends',
-      humanColor: nextGame.assignedLocalColor ?? 'w',
-      timeMode: nextGame.timeMode,
+      humanColor: newLocalColor,
+      timeMode: rematched.time_control,
     });
-  }, [friendsRoom, resetMatch]);
+  }, [onlineMatchRow, friendsRoom, profile.playerId, resetMatch]);
 
   const handleFriendsNewRoom = useCallback(() => {
+    setOnlineMatchId(null);
+    setOnlineMatchRow(null);
+    setFriendOpponentMeta(null);
     setFriendsRoom(null);
     setFriendsNotice(null);
-    setSimJoinableRoom({
-      ...createFriendsRoom('10+2', 'random', 'guest'),
-      guest: null,
-    });
     setIsFriendsModalOpen(true);
   }, []);
 
-  // Online Matchmaking Handlers (Casual & Ranked)
+  // Online Matchmaking Handlers (Casual & Ranked via Supabase matchmaking_queue)
   const handleStartOnlineSearch = useCallback(
-    (mode: OnlineMatchMode) => {
+    async (mode: OnlineMatchMode) => {
+      const stakeToUse = mode === 'casual' ? 0 : rankedSession.stake;
       if (mode === 'ranked') {
         if (!canAffordRankedStake(economy, rankedSession.stake)) return;
         setEconomy((prev) => lockStakeBalance(prev, rankedSession.stake));
       }
+
+      searchActiveRef.current = true;
+      setOnlineMatchId(null);
+      setOnlineMatchRow(null);
       setIsOnlineModeSelectOpen(false);
       setIsMatchmakingOpen(true);
-      setRankedSession((prev) => startRankedSearchSession(prev.stake, prev.timeMode, mode));
+      setRankedSession((prev) =>
+        startRankedSearchSession(prev.stake, prev.timeMode, mode)
+      );
+
+      const res = await searchOrJoinOnlineMatch({
+        mode,
+        coinStake: stakeToUse,
+        timeControl: rankedSession.timeMode,
+        profile,
+        rating: economy.rating,
+      });
+
+      if (!searchActiveRef.current) {
+        if (res.kind === 'waiting') {
+          void cancelMatchmakingQueue(profile.playerId);
+        }
+        return;
+      }
+
+      if (res.kind === 'error') {
+        searchActiveRef.current = false;
+        if (mode === 'ranked') {
+          setEconomy((prev) => releaseLockedStakeOnCancel(prev));
+        }
+        setRankedSession((prev) => abortMatchmakingOnDisconnect(prev, res.error));
+        return;
+      }
+
+      if (res.kind === 'matched') {
+        searchActiveRef.current = false;
+        setOnlineMatchId(res.match.id);
+        setOnlineMatchRow(res.match);
+        opponentLastSeenLocalMsRef.current = Date.now();
+        prevOpponentServerSeenRef.current =
+          res.localColor === 'w'
+            ? res.match.black_last_seen
+            : res.match.white_last_seen;
+
+        const matchedTime: RankedTimeControlId =
+          res.match.time_control === '5+2' || res.match.time_control === '3+2'
+            ? res.match.time_control
+            : '10+2';
+
+        setRankedSession((prev) =>
+          enterVsScreen(
+            prev,
+            {
+              name: res.opponent?.username ?? 'Pemain Online',
+              rating: res.opponent?.rating ?? 1000,
+              title: res.opponent?.active_title ?? 'NEWBIE',
+            },
+            res.localColor,
+            matchedTime
+          )
+        );
+      }
     },
-    [economy, rankedSession.stake]
+    [economy, rankedSession.stake, rankedSession.timeMode, profile]
   );
 
   const handleCancelOnlineSearch = useCallback(() => {
+    searchActiveRef.current = false;
+    void cancelMatchmakingQueue(profile.playerId);
     setEconomy((prev) => releaseLockedStakeOnCancel(prev));
     setRankedSession((prev) =>
       createIdleRankedSession(prev.stake, prev.timeMode, prev.onlineMode)
     );
     setIsMatchmakingOpen(false);
     setIsOnlineModeSelectOpen(true);
-  }, []);
+  }, [profile.playerId]);
 
   const handleRequestBackToMenu = useCallback(() => {
-    // 1. Online matchmaking running -> cancel search & release 100% locked stake (if Ranked)
-    if (rankedSession.phase === 'searching' || rankedSession.phase === 'timeout_options') {
+    // 1. Online matchmaking running -> cancel search, delete queue row & release 100% locked stake (if Ranked)
+    if (
+      rankedSession.phase === 'searching' ||
+      rankedSession.phase === 'timeout_options' ||
+      rankedSession.phase === 'disconnected_aborted'
+    ) {
+      searchActiveRef.current = false;
+      void cancelMatchmakingQueue(profile.playerId);
       setEconomy((prev) => releaseLockedStakeOnCancel(prev));
       setRankedSession((prev) =>
         createIdleRankedSession(prev.stake, prev.timeMode, prev.onlineMode)
@@ -1171,12 +1776,21 @@ export default function App() {
     }
 
     // 3. Friends Lobby, Vs AI, Local 1v1, or finished match result -> clean up session/room & return to Home
+    if (onlineMatchId && friendsRoom?.status === 'waiting' && friendsRoom.localRole === 'host') {
+      void cancelFriendOnlineRoom(onlineMatchId);
+    } else if (isOnlineRealtimeMatch && onlineMatchId && isPlaying) {
+      void pushOnlineMatchFinish({
+        matchId: onlineMatchId,
+        winnerColor: opponentOf(localPlayer),
+        endReason: 'resign',
+      });
+    }
+
+    setOnlineMatchId(null);
+    setOnlineMatchRow(null);
+    setFriendOpponentMeta(null);
     setFriendsRoom(null);
     setFriendsNotice(null);
-    setSimJoinableRoom({
-      ...createFriendsRoom('10+2', 'random', 'guest'),
-      guest: null,
-    });
     setIsFriendsModalOpen(false);
     setIsOnlineModeSelectOpen(false);
     setIsMatchmakingOpen(false);
@@ -1191,23 +1805,44 @@ export default function App() {
     setDismissedSafetyNetThisVisit(false);
     setDismissedCheckInThisVisit(false);
     setActiveScreen('home');
-  }, [rankedSession.phase, gameMode, isPlaying, resetMatch]);
+  }, [
+    rankedSession.phase,
+    profile.playerId,
+    gameMode,
+    isPlaying,
+    onlineMatchId,
+    friendsRoom?.status,
+    friendsRoom?.localRole,
+    isOnlineRealtimeMatch,
+    localPlayer,
+    resetMatch,
+  ]);
 
   const handleConfirmRankedExitToMenu = useCallback(() => {
     if ((gameMode !== 'ranked' && gameMode !== 'casual') || !isPlaying) {
       setIsRankedExitConfirmOpen(false);
       return;
     }
+    if (onlineMatchId) {
+      void pushOnlineMatchFinish({
+        matchId: onlineMatchId,
+        winnerColor: opponentOf(localPlayer),
+        endReason: 'resign',
+      });
+    }
     const settled = settleOnlineMatchEconomy(economy, gameMode, rankedSession.stake, 'loss');
+    const updatedProfile = recordMatchStats(profile, {
+      outcome: 'loss',
+      isRanked: gameMode === 'ranked',
+      newRating: settled.economy.rating,
+    });
     rankedSettledRef.current = true;
     setEconomy(settled.economy);
-    setProfile((prev) =>
-      recordMatchStats(prev, {
-        outcome: 'loss',
-        isRanked: gameMode === 'ranked',
-        newRating: settled.economy.rating,
-      })
-    );
+    setProfile(updatedProfile);
+    void syncPlayerToSupabase(updatedProfile, settled.economy.rating);
+
+    setOnlineMatchId(null);
+    setOnlineMatchRow(null);
     setRankedSummary(null);
     setRankedSession((prev) =>
       createIdleRankedSession(prev.stake, prev.timeMode, prev.onlineMode)
@@ -1221,7 +1856,37 @@ export default function App() {
     setDismissedSafetyNetThisVisit(false);
     setDismissedCheckInThisVisit(false);
     setActiveScreen('home');
-  }, [gameMode, isPlaying, economy, rankedSession.stake, resetMatch]);
+  }, [
+    gameMode,
+    isPlaying,
+    onlineMatchId,
+    localPlayer,
+    economy,
+    rankedSession.stake,
+    profile,
+    resetMatch,
+  ]);
+
+  // Leaderboard Loader
+  const handleLoadLeaderboard = useCallback(async () => {
+    setLeaderboardLoading(true);
+    setLeaderboardError(null);
+    await syncPlayerToSupabase(profile, economy.rating);
+    const res = await fetchLeaderboardData(profile.playerId);
+    setLeaderboardLoading(false);
+    if (!res.ok) {
+      setLeaderboardError(res.error ?? 'Gagal memuat Leaderboard.');
+      return;
+    }
+    setLeaderboardTopPlayers(res.topPlayers);
+    setLeaderboardSelfEntry(res.currentPlayerEntry);
+    setLeaderboardSelfRank(res.currentPlayerRank);
+  }, [profile, economy.rating]);
+
+  const handleOpenLeaderboard = useCallback(() => {
+    setIsLeaderboardOpen(true);
+    void handleLoadLeaderboard();
+  }, [handleLoadLeaderboard]);
 
   // Tahap 5 Shop, Inventory, Profile & Popup Queue Handlers
   const handleBuyCosmetic = useCallback(
@@ -1334,7 +1999,8 @@ export default function App() {
     !isPlaying ||
     pendingPromotion !== null ||
     rankedSession.phase === 'vs_screen' ||
-    (gameMode === 'vs_ai' && gameState.turn === botColor);
+    (gameMode === 'vs_ai' && gameState.turn === botColor) ||
+    (isOnlineRealtimeMatch && gameState.turn !== localPlayer);
   const isPromotionPaused = pendingPromotion !== null;
 
   const drawCooldownRemaining = getRemainingDrawCooldown(
@@ -1358,8 +2024,13 @@ export default function App() {
   const botProfile = BOT_PROFILES[botLevel];
   const timeLabel = TIME_CONTROLS[timeMode].label;
 
-  const topIsBot = gameMode === 'vs_ai' && botColor === 'b';
-  const bottomIsBot = gameMode === 'vs_ai' && botColor === 'w';
+  const isOnlineMode = gameMode === 'casual' || gameMode === 'ranked';
+  const isBoardFlipped = gameMode !== 'local_1v1' && localPlayer === 'b';
+  const bottomColor: Color = isBoardFlipped ? 'b' : 'w';
+  const topColor: Color = opponentOf(bottomColor);
+
+  const topIsBot = gameMode === 'vs_ai' && botColor === topColor;
+  const bottomIsBot = gameMode === 'vs_ai' && botColor === bottomColor;
 
   const localNameDisplay = resolvePlayerNameDisplay({
     rating: economy.rating,
@@ -1374,91 +2045,83 @@ export default function App() {
       })
     : undefined;
 
-  const isOnlineMode = gameMode === 'casual' || gameMode === 'ranked';
+  const friendDisplayName = friendOpponentMeta?.name ?? 'Teman';
 
-  const topPanelLabel =
-    gameMode === 'vs_ai'
-      ? topIsBot
-        ? `${botProfile.nickname} ${botProfile.emoji}`
-        : `${profile.playerName} (Hitam)`
-      : gameMode === 'friends'
-      ? localPlayer === 'b'
-        ? `${profile.playerName} (Hitam)`
-        : 'Teman (Hitam)'
-      : isOnlineMode
-      ? localPlayer === 'b'
-        ? `${profile.playerName} (${economy.rating})`
-        : `${rankedSession.opponent?.name ?? 'Lawan'} (${rankedSession.opponent?.rating ?? economy.rating})`
-      : 'Hitam';
+  const buildPanelDisplay = (side: Color) => {
+    const sideName = side === 'w' ? 'Putih' : 'Hitam';
+    if (gameMode === 'local_1v1') {
+      return { label: sideName, labelNode: undefined };
+    }
+    if (gameMode === 'vs_ai') {
+      if (side === botColor) {
+        return {
+          label: `${botProfile.nickname} ${botProfile.emoji}`,
+          labelNode: undefined,
+        };
+      }
+      return {
+        label: `${profile.playerName} (${sideName})`,
+        labelNode: (
+          <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+            <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
+            <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
+              ({sideName})
+            </span>
+          </span>
+        ),
+      };
+    }
+    if (gameMode === 'friends') {
+      if (side === localPlayer) {
+        return {
+          label: `${profile.playerName} (${sideName})`,
+          labelNode: (
+            <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+              <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
+              <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
+                ({sideName})
+              </span>
+            </span>
+          ),
+        };
+      }
+      return {
+        label: `${friendDisplayName} (${sideName})`,
+        labelNode: undefined,
+      };
+    }
+    // Online Casual & Ranked
+    if (side === localPlayer) {
+      return {
+        label: `${profile.playerName} (${economy.rating})`,
+        labelNode: (
+          <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+            <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
+            <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
+              ({economy.rating})
+            </span>
+          </span>
+        ),
+      };
+    }
+    const oppName = rankedSession.opponent?.name ?? 'Lawan';
+    const oppRating = rankedSession.opponent?.rating ?? economy.rating;
+    return {
+      label: `${oppName} (${oppRating})`,
+      labelNode:
+        rankedSession.opponent && rankedOpponentDisplay ? (
+          <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+            <StyledPlayerName name={oppName} display={rankedOpponentDisplay} />
+            <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
+              ({oppRating})
+            </span>
+          </span>
+        ) : undefined,
+    };
+  };
 
-  const topPanelLabelNode =
-    gameMode === 'local_1v1'
-      ? undefined
-      : (gameMode === 'vs_ai' && !topIsBot) ||
-        ((gameMode === 'friends' || isOnlineMode) && localPlayer === 'b')
-      ? (
-        <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-          <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
-          <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-            {isOnlineMode ? `(${economy.rating})` : '(Hitam)'}
-          </span>
-        </span>
-      )
-      : isOnlineMode && localPlayer === 'w' && rankedSession.opponent && rankedOpponentDisplay
-      ? (
-        <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-          <StyledPlayerName
-            name={rankedSession.opponent.name}
-            display={rankedOpponentDisplay}
-          />
-          <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-            ({rankedSession.opponent.rating})
-          </span>
-        </span>
-      )
-      : undefined;
-
-  const bottomPanelLabel =
-    gameMode === 'vs_ai'
-      ? bottomIsBot
-        ? `${botProfile.nickname} ${botProfile.emoji}`
-        : `${profile.playerName} (Putih)`
-      : gameMode === 'friends'
-      ? localPlayer === 'w'
-        ? `${profile.playerName} (Putih)`
-        : 'Teman (Putih)'
-      : isOnlineMode
-      ? localPlayer === 'w'
-        ? `${profile.playerName} (${economy.rating})`
-        : `${rankedSession.opponent?.name ?? 'Lawan'} (${rankedSession.opponent?.rating ?? economy.rating})`
-      : 'Putih';
-
-  const bottomPanelLabelNode =
-    gameMode === 'local_1v1'
-      ? undefined
-      : (gameMode === 'vs_ai' && !bottomIsBot) ||
-        ((gameMode === 'friends' || isOnlineMode) && localPlayer === 'w')
-      ? (
-        <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-          <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
-          <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-            {isOnlineMode ? `(${economy.rating})` : '(Putih)'}
-          </span>
-        </span>
-      )
-      : isOnlineMode && localPlayer === 'b' && rankedSession.opponent && rankedOpponentDisplay
-      ? (
-        <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-          <StyledPlayerName
-            name={rankedSession.opponent.name}
-            display={rankedOpponentDisplay}
-          />
-          <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-            ({rankedSession.opponent.rating})
-          </span>
-        </span>
-      )
-      : undefined;
+  const topPanelDisplay = buildPanelDisplay(topColor);
+  const bottomPanelDisplay = buildPanelDisplay(bottomColor);
 
   const nextFriendsColor = friendsRoom ? getNextRematchLocalColor(friendsRoom) : undefined;
   const headerStripLabel =
@@ -1501,7 +2164,9 @@ export default function App() {
     isShopOpen ||
     isInventoryOpen ||
     isProfileOpen ||
+    isLeaderboardOpen ||
     isEventModalOpen ||
+    appUpdateInfo !== null ||
     adWatchPurpose !== null ||
     rankedSession.phase === 'vs_screen';
 
@@ -1534,6 +2199,7 @@ export default function App() {
           onOpenShop={() => setIsShopOpen(true)}
           onOpenInventory={() => setIsInventoryOpen(true)}
           onOpenProfile={() => setIsProfileOpen(true)}
+          onOpenLeaderboard={handleOpenLeaderboard}
           onOpenEvent={() => setIsEventModalOpen(true)}
           onWatchSafetyNetAd={() => setAdWatchPurpose('safety_net')}
         />
@@ -1556,13 +2222,13 @@ export default function App() {
             if (gameMode === 'ranked') {
               if (isPlaying && economy.lockedAmount > 0) return;
               if (canAffordRankedStake(economy, rankedSession.stake)) {
-                handleStartOnlineSearch('ranked');
+                void handleStartOnlineSearch('ranked');
               } else {
                 setIsOnlineModeSelectOpen(true);
               }
             } else if (gameMode === 'casual') {
               if (isPlaying) return;
-              handleStartOnlineSearch('casual');
+              void handleStartOnlineSearch('casual');
             } else if (gameMode === 'friends') {
               setIsFriendsModalOpen(true);
             } else {
@@ -1645,33 +2311,38 @@ export default function App() {
             </div>
           )}
 
-          {/* Top Player Panel: Black */}
+          {/* Top Player Panel: Opponent (or Black in Local 1v1) */}
           <div className="px-3">
             <PlayerPanel
-              color="b"
-              customLabel={topPanelLabel}
-              customLabelNode={topPanelLabelNode}
+              color={topColor}
+              panelPosition="top"
+              customLabel={topPanelDisplay.label}
+              customLabelNode={topPanelDisplay.labelNode}
               pieceSkin={equippedPiece}
-              isActiveTurn={isPlaying && gameState.turn === 'b'}
-              isClockPaused={isPromotionPaused && gameState.turn === 'b'}
+              isActiveTurn={isPlaying && gameState.turn === topColor}
+              isClockPaused={isPromotionPaused && gameState.turn === topColor}
               isThinking={topIsBot && isAiThinking}
               isUnlimited={isUnlimited}
-              timeMs={blackTimeMs}
-              capturedPieces={gameState.capturedByBlack}
-              opponentCapturedPieces={gameState.capturedByWhite}
-              inCheck={isPlaying && gameState.inCheck === 'b'}
-              isConnected={disconnectState.b.connected}
-              disconnectRemainingMs={disconnectState.b.remainingMs}
+              timeMs={topColor === 'w' ? whiteTimeMs : blackTimeMs}
+              capturedPieces={
+                topColor === 'w' ? gameState.capturedByWhite : gameState.capturedByBlack
+              }
+              opponentCapturedPieces={
+                topColor === 'w' ? gameState.capturedByBlack : gameState.capturedByWhite
+              }
+              inCheck={isPlaying && gameState.inCheck === topColor}
+              isConnected={disconnectState[topColor].connected}
+              disconnectRemainingMs={disconnectState[topColor].remainingMs}
               bothDisconnected={bothDisconnected}
-              chatBubbleText={chatBubbles.b?.text ?? null}
+              chatBubbleText={chatBubbles[topColor]?.text ?? null}
               aiChatBubbleText={topIsBot && isWniActive ? wniBubbleText : null}
-              showMuteButton={isPlaying && gameMode !== 'vs_ai' && localPlayer === 'w'}
+              showMuteButton={isPlaying && gameMode !== 'vs_ai' && topColor !== localPlayer}
               isMuted={isOpponentMuted}
               onToggleMute={() => setIsOpponentMuted((prev) => !prev)}
             />
           </div>
 
-          {/* Full-width Portrait Chessboard (edge-to-edge on mobile) */}
+          {/* Full-width Portrait Chessboard (edge-to-edge on mobile, auto-flipped when playing Black) */}
           <div className="relative w-full">
             <ChessBoard
               board={gameState.board}
@@ -1681,6 +2352,7 @@ export default function App() {
               inCheck={gameState.inCheck}
               pendingPromotion={pendingPromotion}
               disabled={isBoardLocked}
+              isFlipped={isBoardFlipped}
               boardSkin={equippedBoard}
               pieceSkin={equippedPiece}
               onSquareClick={handleSquareClick}
@@ -1696,27 +2368,32 @@ export default function App() {
             )}
           </div>
 
-          {/* Bottom Player Panel: White */}
+          {/* Bottom Player Panel: Local Player (or White in Local 1v1) */}
           <div className="px-3">
             <PlayerPanel
-              color="w"
-              customLabel={bottomPanelLabel}
-              customLabelNode={bottomPanelLabelNode}
+              color={bottomColor}
+              panelPosition="bottom"
+              customLabel={bottomPanelDisplay.label}
+              customLabelNode={bottomPanelDisplay.labelNode}
               pieceSkin={equippedPiece}
-              isActiveTurn={isPlaying && gameState.turn === 'w'}
-              isClockPaused={isPromotionPaused && gameState.turn === 'w'}
+              isActiveTurn={isPlaying && gameState.turn === bottomColor}
+              isClockPaused={isPromotionPaused && gameState.turn === bottomColor}
               isThinking={bottomIsBot && isAiThinking}
               isUnlimited={isUnlimited}
-              timeMs={whiteTimeMs}
-              capturedPieces={gameState.capturedByWhite}
-              opponentCapturedPieces={gameState.capturedByBlack}
-              inCheck={isPlaying && gameState.inCheck === 'w'}
-              isConnected={disconnectState.w.connected}
-              disconnectRemainingMs={disconnectState.w.remainingMs}
+              timeMs={bottomColor === 'w' ? whiteTimeMs : blackTimeMs}
+              capturedPieces={
+                bottomColor === 'w' ? gameState.capturedByWhite : gameState.capturedByBlack
+              }
+              opponentCapturedPieces={
+                bottomColor === 'w' ? gameState.capturedByBlack : gameState.capturedByWhite
+              }
+              inCheck={isPlaying && gameState.inCheck === bottomColor}
+              isConnected={disconnectState[bottomColor].connected}
+              disconnectRemainingMs={disconnectState[bottomColor].remainingMs}
               bothDisconnected={bothDisconnected}
-              chatBubbleText={chatBubbles.w?.text ?? null}
+              chatBubbleText={chatBubbles[bottomColor]?.text ?? null}
               aiChatBubbleText={bottomIsBot && isWniActive ? wniBubbleText : null}
-              showMuteButton={isPlaying && gameMode !== 'vs_ai' && localPlayer === 'b'}
+              showMuteButton={false}
               isMuted={isOpponentMuted}
               onToggleMute={() => setIsOpponentMuted((prev) => !prev)}
             />
@@ -1830,11 +2507,13 @@ export default function App() {
           nowMs={effectiveNowMs}
           onUpdateUsername={(nextUsername) => {
             const updatedAtMs = Date.now();
-            setProfile((prev) => ({
-              ...prev,
+            const updatedProfile: ProfileProgressionState = {
+              ...profile,
               playerName: nextUsername,
               usernameUpdatedAtMs: updatedAtMs,
-            }));
+            };
+            setProfile(updatedProfile);
+            void syncPlayerToSupabase(updatedProfile, economy.rating);
           }}
           onSelectTitle={(titleId) =>
             setProfile((prev) => ({ ...prev, activeTitleId: titleId }))
@@ -1864,6 +2543,32 @@ export default function App() {
             }))
           }
           onClose={() => setIsProfileOpen(false)}
+        />
+      )}
+
+      {/* Leaderboard Global Modal */}
+      {isLeaderboardOpen && (
+        <LeaderboardModal
+          loading={leaderboardLoading}
+          error={leaderboardError}
+          topPlayers={leaderboardTopPlayers}
+          currentPlayerEntry={leaderboardSelfEntry}
+          currentPlayerRank={leaderboardSelfRank}
+          profile={profile}
+          rating={economy.rating}
+          nowMs={effectiveNowMs}
+          onRefresh={() => {
+            void handleLoadLeaderboard();
+          }}
+          onClose={() => setIsLeaderboardOpen(false)}
+        />
+      )}
+
+      {/* APK Auto-Update Notification Modal */}
+      {appUpdateInfo && (
+        <AppUpdateModal
+          updateInfo={appUpdateInfo}
+          onDismiss={() => setAppUpdateInfo(null)}
         />
       )}
 
@@ -1898,16 +2603,19 @@ export default function App() {
         />
       )}
 
-      {/* Tahap 4: Play vs Friends Lobby Modal */}
+      {/* Real-Time Play vs Friend Lobby Modal */}
       {isFriendsModalOpen && (
         <FriendsLobbyModal
           room={friendsRoom}
-          availableSimRoom={friendsRoom ?? simJoinableRoom}
           noticeMessage={friendsNotice}
-          onCreateRoom={handleCreateFriendsRoom}
-          onJoinRoomByCode={handleJoinRoomByCode}
+          isBusy={isFriendsBusy}
+          onCreateRoom={(selectedTime) => {
+            void handleCreateFriendsRoom(selectedTime);
+          }}
+          onJoinRoomByCode={(code) => {
+            void handleJoinRoomByCode(code);
+          }}
           onUpdateLobbySettings={handleUpdateFriendsLobbySettings}
-          onStartFriendsMatch={handleStartFriendsMatch}
           onLeaveRoom={handleLeaveFriendsLobby}
           onBackToMenu={handleRequestBackToMenu}
           onClose={() => setIsFriendsModalOpen(false)}
@@ -1926,8 +2634,12 @@ export default function App() {
           onSelectTime={(rt: RankedTimeControlId) =>
             setRankedSession((prev) => ({ ...prev, timeMode: rt, abortNotice: null }))
           }
-          onChooseCasual={() => handleStartOnlineSearch('casual')}
-          onChooseRanked={() => handleStartOnlineSearch('ranked')}
+          onChooseCasual={() => {
+            void handleStartOnlineSearch('casual');
+          }}
+          onChooseRanked={() => {
+            void handleStartOnlineSearch('ranked');
+          }}
           onClose={() => setIsOnlineModeSelectOpen(false)}
         />
       )}
@@ -1935,7 +2647,8 @@ export default function App() {
       {/* Play Online: Modal Pencarian Lawan (Casual / Ranked) */}
       {isMatchmakingOpen &&
         (rankedSession.phase === 'searching' ||
-          rankedSession.phase === 'timeout_options') && (
+          rankedSession.phase === 'timeout_options' ||
+          rankedSession.phase === 'disconnected_aborted') && (
           <MatchmakingModal
             economy={economy}
             session={rankedSession}
@@ -1966,13 +2679,17 @@ export default function App() {
       )}
 
       {/* Draw Offer Popup (non-blocking clock) */}
-      {activeScreen === 'game' && isPlaying && gameMode !== 'vs_ai' && drawOffer && (
-        <DrawOfferModal
-          offer={drawOffer}
-          onAccept={handleAcceptDraw}
-          onReject={handleRejectDraw}
-        />
-      )}
+      {activeScreen === 'game' &&
+        isPlaying &&
+        gameMode !== 'vs_ai' &&
+        drawOffer &&
+        (!isOnlineRealtimeMatch || drawOffer.from !== localPlayer) && (
+          <DrawOfferModal
+            offer={drawOffer}
+            onAccept={handleAcceptDraw}
+            onReject={handleRejectDraw}
+          />
+        )}
 
       {/* Resign Confirmation Popup (clock keeps running) */}
       {activeScreen === 'game' && isPlaying && resignConfirm && (
@@ -2020,17 +2737,19 @@ export default function App() {
             onRestart={() => {
               if (gameMode === 'ranked') {
                 if (canAffordRankedStake(economy, rankedSession.stake)) {
-                  handleStartOnlineSearch('ranked');
+                  void handleStartOnlineSearch('ranked');
                 } else {
                   setIsOnlineModeSelectOpen(true);
                 }
               } else if (gameMode === 'casual') {
-                handleStartOnlineSearch('casual');
+                void handleStartOnlineSearch('casual');
               } else {
                 resetMatch();
               }
             }}
-            onFriendsRematch={handleFriendsRematch}
+            onFriendsRematch={() => {
+              void handleFriendsRematch();
+            }}
             onFriendsNewRoom={handleFriendsNewRoom}
             onBackToMenu={handleRequestBackToMenu}
           />

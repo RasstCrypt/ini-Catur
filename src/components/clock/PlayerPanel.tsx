@@ -26,6 +26,7 @@ interface PlayerPanelProps {
   aiChatBubbleText?: string | null;
   showMuteButton?: boolean;
   isMuted?: boolean;
+  panelPosition?: 'top' | 'bottom';
   onToggleMute?: () => void;
 }
 
@@ -67,8 +68,10 @@ export function PlayerPanel({
   aiChatBubbleText = null,
   showMuteButton = false,
   isMuted = false,
+  panelPosition,
   onToggleMute,
 }: PlayerPanelProps) {
+  const effectivePosition = panelPosition ?? (color === 'b' ? 'top' : 'bottom');
   const sideLabel = customLabel ?? (color === 'w' ? 'Putih' : 'Hitam');
   const capturedPieceColor: Color = color === 'w' ? 'b' : 'w';
 
@@ -96,7 +99,7 @@ export function PlayerPanel({
           {chatBubbleText && (
             <div
               className={`absolute ${
-                color === 'b' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                effectivePosition === 'top' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
               } left-0 z-30 max-w-[200px] px-2.5 py-1.5 rounded-xl bg-[#F8FAFC] text-[#14171A] text-xs font-semibold shadow-lg whitespace-nowrap pointer-events-none`}
               role="status"
             >
@@ -108,7 +111,7 @@ export function PlayerPanel({
           {aiChatBubbleText && (
             <div
               className={`absolute ${
-                color === 'b' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                effectivePosition === 'top' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
               } left-0 z-30 pointer-events-none`}
             >
               <AiChatBubble text={aiChatBubbleText} />
