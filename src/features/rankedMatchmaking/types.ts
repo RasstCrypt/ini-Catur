@@ -1,3 +1,4 @@
+import type { OnlineMatchMode } from '../../engine/ai';
 import type { RankedStake, RankedTimeControlId } from '../../engine/economyRating';
 import type { Color } from '../../engine/rules';
 
@@ -16,6 +17,7 @@ export interface RankedOpponent {
 }
 
 export interface RankedMatchSession {
+  onlineMode: OnlineMatchMode;
   phase: MatchmakingPhase;
   stake: RankedStake;
   timeMode: RankedTimeControlId;

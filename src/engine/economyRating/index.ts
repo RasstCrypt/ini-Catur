@@ -142,3 +142,32 @@ export function settleRankedMatchEconomy(
     breakdown,
   };
 }
+
+export function settleOnlineMatchEconomy(
+  economy: PlayerEconomyState,
+  mode: 'casual' | 'ranked',
+  stake: RankedStake,
+  outcome: RankedOutcome
+): { economy: PlayerEconomyState; breakdown: RankedPayoutBreakdown } {
+  if (mode === 'casual') {
+    const nextRating = calculateNextRating(economy.rating, outcome);
+    const ratingDelta = nextRating - economy.rating;
+    return {
+      economy: {
+        ...economy,
+        lockedAmount: 0,
+        rating: nextRating,
+      },
+      breakdown: {
+        stake: 0,
+        pool: 0,
+        fee: 0,
+        payout: 0,
+        netCoins: 0,
+        ratingDelta,
+      },
+    };
+  }
+
+  return settleRankedMatchEconomy(economy, stake, outcome);
+}

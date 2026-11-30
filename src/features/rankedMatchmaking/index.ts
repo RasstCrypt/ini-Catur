@@ -1,3 +1,4 @@
+import type { OnlineMatchMode } from '../../engine/ai';
 import type { RankedStake, RankedTimeControlId } from '../../engine/economyRating';
 import type { Color } from '../../engine/rules';
 import type { RankedMatchSession, RankedOpponent } from './types';
@@ -15,9 +16,11 @@ const OPPONENT_NAMES = [
 
 export function createIdleRankedSession(
   stake: RankedStake = 10,
-  timeMode: RankedTimeControlId = '10+2'
+  timeMode: RankedTimeControlId = '10+2',
+  onlineMode: OnlineMatchMode = 'ranked'
 ): RankedMatchSession {
   return {
+    onlineMode,
     phase: 'idle',
     stake,
     timeMode,
@@ -32,9 +35,11 @@ export function createIdleRankedSession(
 
 export function startRankedSearchSession(
   stake: RankedStake,
-  timeMode: RankedTimeControlId
+  timeMode: RankedTimeControlId,
+  onlineMode: OnlineMatchMode = 'ranked'
 ): RankedMatchSession {
   return {
+    onlineMode,
     phase: 'searching',
     stake,
     timeMode,

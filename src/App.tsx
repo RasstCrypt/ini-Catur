@@ -23,7 +23,7 @@ import {
   requestAiMove,
   shouldAiAcceptDraw,
 } from './engine/ai';
-import type { BotLevel, GameMode } from './engine/ai';
+import type { BotLevel, GameMode, OnlineMatchMode } from './engine/ai';
 import {
   advanceDisconnectTimers,
   createInitialDisconnectState,
@@ -33,7 +33,7 @@ import {
   canAffordRankedStake,
   lockStakeBalance,
   releaseLockedStakeOnCancel,
-  settleRankedMatchEconomy,
+  settleOnlineMatchEconomy,
 } from './engine/economyRating';
 import type {
   PlayerEconomyState,
@@ -86,7 +86,8 @@ import {
   startFriendsGame,
 } from './features/friendsLobby';
 import type { FriendsColorPreference, FriendsRoom } from './features/friendsLobby';
-import { RankedMatchmakingModal } from './features/rankedMatchmaking/RankedMatchmakingModal';
+import { MatchmakingModal } from './features/rankedMatchmaking/MatchmakingModal';
+import { OnlineModeSelectModal } from './features/rankedMatchmaking/OnlineModeSelectModal';
 import { VsScreenOverlay } from './features/rankedMatchmaking/VsScreenOverlay';
 import {
   advanceRankedSearchElapsed,
@@ -230,10 +231,12 @@ export default function App() {
   const [friendsNotice, setFriendsNotice] = useState<string | null>(null);
 
   const [rankedSession, setRankedSession] = useState<RankedMatchSession>(() =>
-    createIdleRankedSession(10, '10+2')
+    createIdleRankedSession(10, '10+2', 'ranked')
   );
-  const [isRankedModalOpen, setIsRankedModalOpen] = useState(false);
+  const [isOnlineModeSelectOpen, setIsOnlineModeSelectOpen] = useState(false);
+  const [isMatchmakingOpen, setIsMatchmakingOpen] = useState(false);
   const [rankedSummary, setRankedSummary] = useState<{
+    mode: OnlineMatchMode;
     breakdown: RankedPayoutBreakdown;
     newRating: number;
     newBalance: number;
@@ -250,7 +253,10 @@ export default function App() {
   timeModeRef.current = timeMode;
 
   const localPlayer: Color =
-    gameMode === 'vs_ai' || gameMode === 'friends' || gameMode === 'ranked'
+    gameMode === 'vs_ai' ||
+    gameMode === 'friends' ||
+    gameMode === 'casual' ||
+    gameMode === 'ranked'
       ? humanColor
       : 'w';
   const botColor: Color = opponentOf(localPlayer);
@@ -386,11 +392,14 @@ export default function App() {
     });
   }, [economy, profile, inventory, shopAds, checkIn, welcomeClaimed, wniChatEnabled]);
 
-  // Settle Ranked economy, rating & stats when a Ranked match finishes
+  // Settle Online (Casual & Ranked) economy, rating & stats when match finishes
   useEffect(() => {
-    if (gameMode !== 'ranked' || isPlaying || rankedSettledRef.current) return;
+    if ((gameMode !== 'ranked' && gameMode !== 'casual') || isPlaying || rankedSettledRef.current) {
+      return;
+    }
 
     rankedSettledRef.current = true;
+    const isRankedMode = gameMode === 'ranked';
     let outcome: RankedOutcome = 'draw';
     if (effectiveResult.status === 'cancelled') {
       outcome = 'cancelled';
@@ -405,16 +414,17 @@ export default function App() {
       outcome = effectiveResult.winner === localPlayer ? 'win' : 'loss';
     }
 
-    const settled = settleRankedMatchEconomy(economy, rankedSession.stake, outcome);
+    const settled = settleOnlineMatchEconomy(economy, gameMode, rankedSession.stake, outcome);
     setEconomy(settled.economy);
     setProfile((prev) =>
       recordMatchStats(prev, {
         outcome,
-        isRanked: true,
+        isRanked: isRankedMode,
         newRating: settled.economy.rating,
       })
     );
     setRankedSummary({
+      mode: gameMode,
       breakdown: settled.breakdown,
       newRating: settled.economy.rating,
       newBalance: settled.economy.balance,
@@ -548,21 +558,29 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [rankedSession.phase]);
 
-  // Transition cleanly into Ranked board when VS countdown reaches 0
+  // Transition cleanly into Online board (Casual or Ranked) when VS countdown reaches 0
   useEffect(() => {
     if (rankedSession.phase !== 'vs_screen' || rankedSession.vsCountdownSec > 0) return;
 
-    setIsRankedModalOpen(false);
+    setIsOnlineModeSelectOpen(false);
+    setIsMatchmakingOpen(false);
     setRankedSummary(null);
     rankedSettledRef.current = false;
     setActiveScreen('game');
     resetMatch({
-      mode: 'ranked',
+      mode: rankedSession.onlineMode,
       humanColor: rankedSession.localColor,
       timeMode: rankedSession.timeMode,
     });
     setRankedSession((prev) => ({ ...prev, phase: 'in_game' }));
-  }, [rankedSession.phase, rankedSession.vsCountdownSec, rankedSession.localColor, rankedSession.timeMode, resetMatch]);
+  }, [
+    rankedSession.phase,
+    rankedSession.vsCountdownSec,
+    rankedSession.onlineMode,
+    rankedSession.localColor,
+    rankedSession.timeMode,
+    resetMatch,
+  ]);
 
   const commitMove = useCallback(
     (move: LegalMove, promotionPiece: PromotionPieceType = 'q') => {
@@ -1108,34 +1126,46 @@ export default function App() {
     setIsFriendsModalOpen(true);
   }, []);
 
-  // Ranked Matchmaking Handlers
-  const handleStartRankedSearch = useCallback(() => {
-    if (!canAffordRankedStake(economy, rankedSession.stake)) return;
-    setEconomy((prev) => lockStakeBalance(prev, rankedSession.stake));
-    setRankedSession((prev) => startRankedSearchSession(prev.stake, prev.timeMode));
-  }, [economy, rankedSession.stake]);
+  // Online Matchmaking Handlers (Casual & Ranked)
+  const handleStartOnlineSearch = useCallback(
+    (mode: OnlineMatchMode) => {
+      if (mode === 'ranked') {
+        if (!canAffordRankedStake(economy, rankedSession.stake)) return;
+        setEconomy((prev) => lockStakeBalance(prev, rankedSession.stake));
+      }
+      setIsOnlineModeSelectOpen(false);
+      setIsMatchmakingOpen(true);
+      setRankedSession((prev) => startRankedSearchSession(prev.stake, prev.timeMode, mode));
+    },
+    [economy, rankedSession.stake]
+  );
 
-  const handleCancelRankedSearch = useCallback(() => {
+  const handleCancelOnlineSearch = useCallback(() => {
     setEconomy((prev) => releaseLockedStakeOnCancel(prev));
-    setRankedSession((prev) => ({
-      ...createIdleRankedSession(prev.stake, prev.timeMode),
-    }));
+    setRankedSession((prev) =>
+      createIdleRankedSession(prev.stake, prev.timeMode, prev.onlineMode)
+    );
+    setIsMatchmakingOpen(false);
+    setIsOnlineModeSelectOpen(true);
   }, []);
 
   const handleRequestBackToMenu = useCallback(() => {
-    // 1. Ranked matchmaking running -> cancel search & release 100% locked stake
+    // 1. Online matchmaking running -> cancel search & release 100% locked stake (if Ranked)
     if (rankedSession.phase === 'searching' || rankedSession.phase === 'timeout_options') {
       setEconomy((prev) => releaseLockedStakeOnCancel(prev));
-      setRankedSession((prev) => createIdleRankedSession(prev.stake, prev.timeMode));
-      setIsRankedModalOpen(false);
+      setRankedSession((prev) =>
+        createIdleRankedSession(prev.stake, prev.timeMode, prev.onlineMode)
+      );
+      setIsMatchmakingOpen(false);
+      setIsOnlineModeSelectOpen(false);
       setDismissedSafetyNetThisVisit(false);
       setDismissedCheckInThisVisit(false);
       setActiveScreen('home');
       return;
     }
 
-    // 2. Active Ranked in-game -> require short confirmation so player doesn't exit accidentally
-    if (gameMode === 'ranked' && isPlaying) {
+    // 2. Active Online in-game (Ranked or Casual) -> require short confirmation
+    if ((gameMode === 'ranked' || gameMode === 'casual') && isPlaying) {
       setIsRankedExitConfirmOpen(true);
       return;
     }
@@ -1148,12 +1178,15 @@ export default function App() {
       guest: null,
     });
     setIsFriendsModalOpen(false);
-    setIsRankedModalOpen(false);
+    setIsOnlineModeSelectOpen(false);
+    setIsMatchmakingOpen(false);
     setIsSetupOpen(false);
     setIsRankedExitConfirmOpen(false);
     setRankedSummary(null);
     rankedSettledRef.current = false;
-    setRankedSession((prev) => createIdleRankedSession(prev.stake, prev.timeMode));
+    setRankedSession((prev) =>
+      createIdleRankedSession(prev.stake, prev.timeMode, prev.onlineMode)
+    );
     resetMatch({ mode: 'vs_ai', humanColor: 'w' });
     setDismissedSafetyNetThisVisit(false);
     setDismissedCheckInThisVisit(false);
@@ -1161,24 +1194,27 @@ export default function App() {
   }, [rankedSession.phase, gameMode, isPlaying, resetMatch]);
 
   const handleConfirmRankedExitToMenu = useCallback(() => {
-    if (gameMode !== 'ranked' || !isPlaying) {
+    if ((gameMode !== 'ranked' && gameMode !== 'casual') || !isPlaying) {
       setIsRankedExitConfirmOpen(false);
       return;
     }
-    const settled = settleRankedMatchEconomy(economy, rankedSession.stake, 'loss');
+    const settled = settleOnlineMatchEconomy(economy, gameMode, rankedSession.stake, 'loss');
     rankedSettledRef.current = true;
     setEconomy(settled.economy);
     setProfile((prev) =>
       recordMatchStats(prev, {
         outcome: 'loss',
-        isRanked: true,
+        isRanked: gameMode === 'ranked',
         newRating: settled.economy.rating,
       })
     );
     setRankedSummary(null);
-    setRankedSession((prev) => createIdleRankedSession(prev.stake, prev.timeMode));
+    setRankedSession((prev) =>
+      createIdleRankedSession(prev.stake, prev.timeMode, prev.onlineMode)
+    );
     setIsRankedExitConfirmOpen(false);
-    setIsRankedModalOpen(false);
+    setIsOnlineModeSelectOpen(false);
+    setIsMatchmakingOpen(false);
     setIsSetupOpen(false);
     playChessSound('end');
     resetMatch({ mode: 'vs_ai', humanColor: 'w' });
@@ -1338,6 +1374,8 @@ export default function App() {
       })
     : undefined;
 
+  const isOnlineMode = gameMode === 'casual' || gameMode === 'ranked';
+
   const topPanelLabel =
     gameMode === 'vs_ai'
       ? topIsBot
@@ -1347,7 +1385,7 @@ export default function App() {
       ? localPlayer === 'b'
         ? `${profile.playerName} (Hitam)`
         : 'Teman (Hitam)'
-      : gameMode === 'ranked'
+      : isOnlineMode
       ? localPlayer === 'b'
         ? `${profile.playerName} (${economy.rating})`
         : `${rankedSession.opponent?.name ?? 'Lawan'} (${rankedSession.opponent?.rating ?? economy.rating})`
@@ -1357,16 +1395,16 @@ export default function App() {
     gameMode === 'local_1v1'
       ? undefined
       : (gameMode === 'vs_ai' && !topIsBot) ||
-        ((gameMode === 'friends' || gameMode === 'ranked') && localPlayer === 'b')
+        ((gameMode === 'friends' || isOnlineMode) && localPlayer === 'b')
       ? (
         <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
           <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
           <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-            {gameMode === 'ranked' ? `(${economy.rating})` : '(Hitam)'}
+            {isOnlineMode ? `(${economy.rating})` : '(Hitam)'}
           </span>
         </span>
       )
-      : gameMode === 'ranked' && localPlayer === 'w' && rankedSession.opponent && rankedOpponentDisplay
+      : isOnlineMode && localPlayer === 'w' && rankedSession.opponent && rankedOpponentDisplay
       ? (
         <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
           <StyledPlayerName
@@ -1389,7 +1427,7 @@ export default function App() {
       ? localPlayer === 'w'
         ? `${profile.playerName} (Putih)`
         : 'Teman (Putih)'
-      : gameMode === 'ranked'
+      : isOnlineMode
       ? localPlayer === 'w'
         ? `${profile.playerName} (${economy.rating})`
         : `${rankedSession.opponent?.name ?? 'Lawan'} (${rankedSession.opponent?.rating ?? economy.rating})`
@@ -1399,16 +1437,16 @@ export default function App() {
     gameMode === 'local_1v1'
       ? undefined
       : (gameMode === 'vs_ai' && !bottomIsBot) ||
-        ((gameMode === 'friends' || gameMode === 'ranked') && localPlayer === 'w')
+        ((gameMode === 'friends' || isOnlineMode) && localPlayer === 'w')
       ? (
         <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
           <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
           <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-            {gameMode === 'ranked' ? `(${economy.rating})` : '(Putih)'}
+            {isOnlineMode ? `(${economy.rating})` : '(Putih)'}
           </span>
         </span>
       )
-      : gameMode === 'ranked' && localPlayer === 'b' && rankedSession.opponent && rankedOpponentDisplay
+      : isOnlineMode && localPlayer === 'b' && rankedSession.opponent && rankedOpponentDisplay
       ? (
         <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
           <StyledPlayerName
@@ -1428,6 +1466,8 @@ export default function App() {
       ? `Vs AI (${botProfile.name}) • Gratis • ${timeLabel}`
       : gameMode === 'friends'
       ? `Friends • 0 🪙 • ${timeLabel}`
+      : gameMode === 'casual'
+      ? `Casual • Gratis (0 🪙) • ${timeLabel}`
       : gameMode === 'ranked'
       ? `Ranked • ${rankedSession.stake} 🪙 • ${timeLabel}`
       : `Lokal 1v1 • ${timeLabel}`;
@@ -1456,7 +1496,8 @@ export default function App() {
   const isAnySubModalOpen =
     isSetupOpen ||
     isFriendsModalOpen ||
-    isRankedModalOpen ||
+    isOnlineModeSelectOpen ||
+    isMatchmakingOpen ||
     isShopOpen ||
     isInventoryOpen ||
     isProfileOpen ||
@@ -1483,7 +1524,7 @@ export default function App() {
           equippedTheme={equippedTheme}
           nowMs={effectiveNowMs}
           canClaimCheckInToday={checkInStatus.canClaimToday}
-          onPlayRanked={() => setIsRankedModalOpen(true)}
+          onPlayOnline={() => setIsOnlineModeSelectOpen(true)}
           onPlayFriends={() => setIsFriendsModalOpen(true)}
           onPlayVsAi={() => setIsSetupOpen(true)}
           onPlayLocal1v1={() => {
@@ -1503,18 +1544,25 @@ export default function App() {
           gameMode={gameMode}
           selectedMode={timeMode}
           timeLocked={
-            (gameMode === 'ranked' && (isPlaying || economy.lockedAmount > 0)) ||
+            (isOnlineMode && (isPlaying || economy.lockedAmount > 0)) ||
             (gameMode === 'friends' && isPlaying)
           }
-          restartDisabled={gameMode === 'ranked' && isPlaying && economy.lockedAmount > 0}
+          restartDisabled={isOnlineMode && isPlaying}
           onSelectTimeMode={(nextTime) => {
-            if (gameMode === 'ranked' && nextTime === 'unlimited') return;
+            if (isOnlineMode && nextTime === 'unlimited') return;
             resetMatch({ timeMode: nextTime });
           }}
           onRestart={() => {
             if (gameMode === 'ranked') {
               if (isPlaying && economy.lockedAmount > 0) return;
-              setIsRankedModalOpen(true);
+              if (canAffordRankedStake(economy, rankedSession.stake)) {
+                handleStartOnlineSearch('ranked');
+              } else {
+                setIsOnlineModeSelectOpen(true);
+              }
+            } else if (gameMode === 'casual') {
+              if (isPlaying) return;
+              handleStartOnlineSearch('casual');
             } else if (gameMode === 'friends') {
               setIsFriendsModalOpen(true);
             } else {
@@ -1569,9 +1617,15 @@ export default function App() {
               </button>
             )}
 
-            {gameMode === 'ranked' && (
-              <span className="font-clock text-[11px] text-amber-300 whitespace-nowrap shrink-0">
-                {economy.lockedAmount > 0 ? `🔒 ${economy.lockedAmount} · ` : ''}
+            {isOnlineMode && (
+              <span
+                className={`font-clock text-[11px] whitespace-nowrap shrink-0 ${
+                  gameMode === 'casual' ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                {gameMode === 'ranked' && economy.lockedAmount > 0
+                  ? `🔒 ${economy.lockedAmount} · `
+                  : ''}
                 Rating {economy.rating}
               </span>
             )}
@@ -1860,30 +1914,43 @@ export default function App() {
         />
       )}
 
-      {/* Tahap 4: Play Ranked Matchmaking Modal */}
-      {isRankedModalOpen && (
-        <RankedMatchmakingModal
+      {/* Play Online: Modal Pilih Casual vs Ranked */}
+      {isOnlineModeSelectOpen && (
+        <OnlineModeSelectModal
           economy={economy}
-          session={rankedSession}
+          selectedStake={rankedSession.stake}
+          selectedTimeMode={rankedSession.timeMode}
           onSelectStake={(stake: RankedStake) =>
             setRankedSession((prev) => ({ ...prev, stake, abortNotice: null }))
           }
           onSelectTime={(rt: RankedTimeControlId) =>
             setRankedSession((prev) => ({ ...prev, timeMode: rt, abortNotice: null }))
           }
-          onStartSearch={handleStartRankedSearch}
-          onCancelSearch={handleCancelRankedSearch}
-          onContinueExpandedSearch={() =>
-            setRankedSession((prev) => continueExpandedSearch(prev))
-          }
-          onBackToMenu={handleRequestBackToMenu}
-          onClose={() => setIsRankedModalOpen(false)}
+          onChooseCasual={() => handleStartOnlineSearch('casual')}
+          onChooseRanked={() => handleStartOnlineSearch('ranked')}
+          onClose={() => setIsOnlineModeSelectOpen(false)}
         />
       )}
 
-      {/* Tahap 4: Non-Skippable 3-Second Ranked VS Screen */}
+      {/* Play Online: Modal Pencarian Lawan (Casual / Ranked) */}
+      {isMatchmakingOpen &&
+        (rankedSession.phase === 'searching' ||
+          rankedSession.phase === 'timeout_options') && (
+          <MatchmakingModal
+            economy={economy}
+            session={rankedSession}
+            onCancelSearch={handleCancelOnlineSearch}
+            onContinueExpandedSearch={() =>
+              setRankedSession((prev) => continueExpandedSearch(prev))
+            }
+            onBackToMenu={handleRequestBackToMenu}
+          />
+        )}
+
+      {/* Non-Skippable 3-Second Online VS Screen */}
       {rankedSession.phase === 'vs_screen' && rankedSession.opponent && (
         <VsScreenOverlay
+          onlineMode={rankedSession.onlineMode}
           playerName={profile.playerName}
           playerRating={economy.rating}
           playerTitle={effectiveActiveTitle}
@@ -1916,10 +1983,11 @@ export default function App() {
         />
       )}
 
-      {/* Active Ranked Exit-to-Menu Confirmation Modal */}
-      {activeScreen === 'game' && isPlaying && gameMode === 'ranked' && isRankedExitConfirmOpen && (
+      {/* Active Online (Ranked / Casual) Exit-to-Menu Confirmation Modal */}
+      {activeScreen === 'game' && isPlaying && isOnlineMode && isRankedExitConfirmOpen && (
         <RankedExitModal
           stake={rankedSession.stake}
+          isCasual={gameMode === 'casual'}
           onCancel={() => setIsRankedExitConfirmOpen(false)}
           onConfirmExit={handleConfirmRankedExitToMenu}
         />
@@ -1936,10 +2004,11 @@ export default function App() {
         />
       )}
 
-      {/* Result Modal (Friends auto-swap rematch / Ranked 5% fee + rating breakdown / AI / 1v1) */}
+      {/* Result Modal (Friends auto-swap rematch / Casual / Ranked 5% fee + rating breakdown / AI / 1v1) */}
       {activeScreen === 'game' &&
         !resultModalDelayed &&
-        !isRankedModalOpen &&
+        !isOnlineModeSelectOpen &&
+        !isMatchmakingOpen &&
         !isFriendsModalOpen &&
         !isSetupOpen &&
         rankedSession.phase !== 'vs_screen' && (
@@ -1947,10 +2016,16 @@ export default function App() {
             result={effectiveResult}
             gameMode={gameMode}
             nextFriendsColor={nextFriendsColor}
-            rankedSummary={gameMode === 'ranked' ? rankedSummary : null}
+            rankedSummary={isOnlineMode ? rankedSummary : null}
             onRestart={() => {
               if (gameMode === 'ranked') {
-                setIsRankedModalOpen(true);
+                if (canAffordRankedStake(economy, rankedSession.stake)) {
+                  handleStartOnlineSearch('ranked');
+                } else {
+                  setIsOnlineModeSelectOpen(true);
+                }
+              } else if (gameMode === 'casual') {
+                handleStartOnlineSearch('casual');
               } else {
                 resetMatch();
               }

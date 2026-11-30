@@ -99,6 +99,36 @@ export function GameResultModal({
         <h2 className="text-xl font-bold text-white mt-1">{title}</h2>
         <p className="text-sm text-[#A6B0BD] mt-1.5 leading-relaxed">{detail}</p>
 
+        {/* Casual Rating Summary (0 Coins, no Ranked Streak) */}
+        {gameMode === 'casual' && rankedSummary && (
+          <div className="mt-3.5 p-3 rounded-xl bg-[#13171C] border border-emerald-400/25 text-xs font-clock space-y-1.5 text-left">
+            <div className="flex justify-between">
+              <span className="text-[#9AA4B2]">Mode / Taruhan</span>
+              <span className="text-emerald-300 font-bold">Casual · 0 🪙 (Gratis)</span>
+            </div>
+            <div className="flex justify-between pt-1 border-t border-white/8">
+              <span className="text-[#9AA4B2]">Perubahan Rating</span>
+              <span
+                className={
+                  rankedSummary.breakdown.ratingDelta > 0
+                    ? 'text-emerald-300 font-bold'
+                    : rankedSummary.breakdown.ratingDelta < 0
+                    ? 'text-red-300 font-bold'
+                    : 'text-amber-300 font-bold'
+                }
+              >
+                {rankedSummary.breakdown.ratingDelta >= 0
+                  ? `+${rankedSummary.breakdown.ratingDelta}`
+                  : rankedSummary.breakdown.ratingDelta}{' '}
+                → {rankedSummary.newRating}
+              </span>
+            </div>
+            <div className="text-[10.5px] text-[#8D96A3] pt-0.5">
+              Statistik umum diperbarui · Streak Ranked tidak dihitung.
+            </div>
+          </div>
+        )}
+
         {/* Ranked Coin & Rating Settlement Breakdown */}
         {gameMode === 'ranked' && rankedSummary && (
           <div className="mt-3.5 p-3 rounded-xl bg-[#13171C] border border-white/10 text-xs font-clock space-y-1.5 text-left">
@@ -198,7 +228,13 @@ export function GameResultModal({
             className="mt-5 w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-[#14171A] text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
-            <span>{gameMode === 'ranked' ? 'Cari Lawan Ranked Lagi' : 'Main Lagi'}</span>
+            <span>
+              {gameMode === 'ranked'
+                ? 'Cari Lawan Ranked Lagi'
+                : gameMode === 'casual'
+                ? 'Cari Lawan Casual Lagi'
+                : 'Main Lagi'}
+            </span>
           </button>
         )}
       </div>

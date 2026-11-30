@@ -12,7 +12,7 @@ export interface PlayerEconomyState {
 }
 
 export interface RankedPayoutBreakdown {
-  stake: RankedStake;
+  stake: number;
   pool: number;
   fee: number;
   payout: number;

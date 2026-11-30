@@ -1,4 +1,4 @@
-import { Bot, Home, RotateCcw, Trophy, Users } from 'lucide-react';
+import { Bot, Home, RotateCcw, Swords, Trophy, Users } from 'lucide-react';
 import type { GameMode } from '../../engine/ai';
 import { TIME_CONTROLS } from '../../engine/rules';
 import type { TimeControlId } from '../../engine/rules';
@@ -35,11 +35,15 @@ export function TimeControlBar({
             ? 'Mode Vs AI'
             : gameMode === 'friends'
             ? 'Mode Friends'
+            : gameMode === 'casual'
+            ? 'Mode Casual'
             : gameMode === 'ranked'
             ? 'Mode Ranked'
             : 'Mode Lokal 1v1'
         }
-        className="min-h-[32px] px-2.5 py-1 flex items-center gap-1.5 rounded-xl bg-[#1A1E24] border border-white/10 text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0 select-none"
+        className={`min-h-[32px] px-2.5 py-1 flex items-center gap-1.5 rounded-xl bg-[#1A1E24] border border-white/10 text-[11px] font-semibold whitespace-nowrap shrink-0 select-none ${
+          gameMode === 'casual' ? 'text-emerald-300' : 'text-amber-300'
+        }`}
       >
         {gameMode === 'vs_ai' ? (
           <>
@@ -50,6 +54,11 @@ export function TimeControlBar({
           <>
             <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Friends</span>
+          </>
+        ) : gameMode === 'casual' ? (
+          <>
+            <Swords className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Casual</span>
           </>
         ) : gameMode === 'ranked' ? (
           <>

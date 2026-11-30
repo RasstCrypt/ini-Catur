@@ -1,11 +1,13 @@
 interface RankedExitModalProps {
   stake: number;
+  isCasual?: boolean;
   onCancel: () => void;
   onConfirmExit: () => void;
 }
 
 export function RankedExitModal({
   stake,
+  isCasual = false,
   onCancel,
   onConfirmExit,
 }: RankedExitModalProps) {
@@ -14,15 +16,20 @@ export function RankedExitModal({
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Konfirmasi Keluar Pertandingan Ranked"
+      aria-label={
+        isCasual
+          ? 'Konfirmasi Keluar Pertandingan Casual'
+          : 'Konfirmasi Keluar Pertandingan Ranked'
+      }
     >
       <div className="w-full max-w-[325px] rounded-2xl bg-[#1D2228] border border-white/12 p-5 shadow-2xl text-center">
         <h2 className="text-base font-bold text-white">
           Keluar ke Menu Utama?
         </h2>
         <p className="text-xs text-[#9AA4B2] mt-1.5 leading-relaxed">
-          Pertandingan Ranked ({stake} 🪙) sedang aktif. Keluar sekarang dihitung
-          menyerah (−10 rating &amp; taruhan hangus), dan jam tetap berjalan.
+          {isCasual
+            ? 'Pertandingan Casual (0 🪙) sedang aktif. Keluar sekarang dihitung menyerah (−10 rating, tanpa potongan koin), dan jam tetap berjalan.'
+            : `Pertandingan Ranked (${stake} 🪙) sedang aktif. Keluar sekarang dihitung menyerah (−10 rating & taruhan hangus), dan jam tetap berjalan.`}
         </p>
 
         <div className="mt-5 flex flex-col items-center gap-3">

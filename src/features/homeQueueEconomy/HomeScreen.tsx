@@ -2,10 +2,11 @@ import {
   Bot,
   Coins,
   Gift,
+  Globe,
   Package,
-  Play,
   PlayCircle,
   ShoppingBag,
+  Smartphone,
   Star,
   User,
   Users,
@@ -28,7 +29,7 @@ interface HomeScreenProps {
   equippedTheme: ThemeSkinPalette;
   nowMs: number;
   canClaimCheckInToday: boolean;
-  onPlayRanked: () => void;
+  onPlayOnline: () => void;
   onPlayFriends: () => void;
   onPlayVsAi: () => void;
   onPlayLocal1v1: () => void;
@@ -47,7 +48,7 @@ export function HomeScreen({
   equippedTheme,
   nowMs,
   canClaimCheckInToday,
-  onPlayRanked,
+  onPlayOnline,
   onPlayFriends,
   onPlayVsAi,
   onPlayLocal1v1,
@@ -158,57 +159,89 @@ export function HomeScreen({
         {/* Center Focal Zone: Brand + Primary Play Modes */}
         <section className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 sm:gap-3">
           <div className="text-center">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#1E242B] border border-amber-400/35 flex items-center justify-center mx-auto mb-1.5 shadow-lg">
+            <div className="w-11 h-11 sm:w-13 sm:h-13 rounded-2xl bg-[#1E242B] border border-amber-400/35 flex items-center justify-center mx-auto mb-1 shadow-lg">
               <ChessPiece
                 type="n"
                 color="w"
                 skin={equippedPiece}
-                className="w-8 h-8 sm:w-10 sm:h-10"
+                className="w-7 h-7 sm:w-9 sm:h-9"
               />
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white leading-tight">
               Ini catur
             </h1>
             <p className="text-[11px] sm:text-xs text-[#9AA4B2] mt-0.5">
-              Catur 1v1 Portrait · Ranked · Friends · AI WNI
+              Catur 1v1 Portrait · Online · Friends · AI WNI
             </p>
           </div>
 
           <div className="w-full space-y-2">
             <button
               type="button"
-              onClick={onPlayRanked}
-              className="w-full min-h-[48px] sm:min-h-[54px] px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-[#14171A] text-sm sm:text-base font-extrabold flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer"
+              onClick={onPlayOnline}
+              className="w-full min-h-[54px] sm:min-h-[58px] px-4 py-2 rounded-2xl bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-[#14171A] flex items-center gap-3 shadow-lg transition-all cursor-pointer text-left"
             >
-              <Play className="w-5 h-5 fill-current" aria-hidden="true" />
-              <span>PLAY (RANKED)</span>
+              <div className="w-9 h-9 rounded-xl bg-[#14171A]/12 flex items-center justify-center shrink-0">
+                <Globe className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm sm:text-base font-extrabold leading-tight">
+                  Play Online
+                </div>
+                <div className="text-[11px] font-semibold text-[#14171A]/75 leading-tight mt-0.5 truncate">
+                  Cari Lawan • Casual &amp; Ranked
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
               onClick={onPlayFriends}
-              className="w-full min-h-[44px] sm:min-h-[48px] px-5 rounded-2xl bg-[#1F262E] hover:bg-[#28313B] active:scale-[0.99] border border-white/12 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+              className="w-full min-h-[50px] sm:min-h-[54px] px-4 py-2 rounded-2xl bg-[#1F262E] hover:bg-[#28313B] active:scale-[0.99] border border-white/12 text-white flex items-center gap-3 transition-all cursor-pointer text-left"
             >
-              <Users className="w-4 h-4 text-emerald-300" aria-hidden="true" />
-              <span>PLAY VS FRIENDS</span>
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/12 border border-emerald-400/25 flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold leading-tight">Play vs Friend</div>
+                <div className="text-[11px] text-[#9AA4B2] leading-tight mt-0.5 truncate">
+                  Room Code • Main Bareng Teman
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
               onClick={onPlayVsAi}
-              className="w-full min-h-[44px] sm:min-h-[48px] px-5 rounded-2xl bg-[#1F262E] hover:bg-[#28313B] active:scale-[0.99] border border-white/12 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+              className="w-full min-h-[50px] sm:min-h-[54px] px-4 py-2 rounded-2xl bg-[#1F262E] hover:bg-[#28313B] active:scale-[0.99] border border-white/12 text-white flex items-center gap-3 transition-all cursor-pointer text-left"
             >
-              <Bot className="w-4 h-4 text-amber-300" aria-hidden="true" />
-              <span>PLAY VS AI</span>
+              <div className="w-9 h-9 rounded-xl bg-amber-400/12 border border-amber-400/25 flex items-center justify-center shrink-0">
+                <Bot className="w-4 h-4 text-amber-300" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold leading-tight">Play vs AI</div>
+                <div className="text-[11px] text-[#9AA4B2] leading-tight mt-0.5 truncate">
+                  Offline • Tier 1–3 &amp; Bos WNI
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
               onClick={onPlayLocal1v1}
-              className="w-full min-h-[44px] sm:min-h-[48px] px-5 rounded-2xl bg-[#1F262E] hover:bg-[#28313B] active:scale-[0.99] border border-white/12 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+              className="w-full min-h-[50px] sm:min-h-[54px] px-4 py-2 rounded-2xl bg-[#1F262E] hover:bg-[#28313B] active:scale-[0.99] border border-white/12 text-white flex items-center gap-3 transition-all cursor-pointer text-left"
             >
-              <Users className="w-4 h-4 text-sky-300" aria-hidden="true" />
-              <span>MAIN LOKAL 1V1 (SATU PERANGKAT)</span>
+              <div className="w-9 h-9 rounded-xl bg-sky-500/12 border border-sky-400/25 flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4 text-sky-300" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold leading-tight">
+                  Play PvP (1 Perangkat)
+                </div>
+                <div className="text-[11px] text-[#9AA4B2] leading-tight mt-0.5 truncate">
+                  Offline Pass &amp; Play
+                </div>
+              </div>
             </button>
           </div>
         </section>

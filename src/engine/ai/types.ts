@@ -1,6 +1,8 @@
 import type { Color, GameState, LegalMove, PromotionPieceType } from '../rules';
 
-export type GameMode = 'local_1v1' | 'vs_ai' | 'friends' | 'ranked';
+export type OnlineMatchMode = 'casual' | 'ranked';
+
+export type GameMode = 'local_1v1' | 'vs_ai' | 'friends' | 'casual' | 'ranked';
 
 export type BotLevel = 'easy' | 'medium' | 'hard' | 'wni';
 
