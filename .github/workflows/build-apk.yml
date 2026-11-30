@@ -15,7 +15,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-      - run: node -v && java -version
       - run: npm install --legacy-peer-deps
       - run: npm run build
       - run: npx cap sync android
