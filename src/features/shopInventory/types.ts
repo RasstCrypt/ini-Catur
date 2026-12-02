@@ -48,16 +48,35 @@ export interface BoardSkinPalette {
   priceCoins: number;
   lightHex: string;
   darkHex: string;
+  lightBackgroundImage?: string;
+  darkBackgroundImage?: string;
   frameHex: string;
   exclusiveKind?: 'vip' | 'supporter';
   isActive?: boolean;
 }
+
+export type PieceSetType =
+  | 'standard'
+  | 'merida'
+  | 'alpha'
+  | 'maestro'
+  | 'california'
+  | 'staunty'
+  | 'cardinal'
+  | 'gioco'
+  | 'governor'
+  | 'dubrovny'
+  | 'fresca'
+  | 'tatiana'
+  | 'kosal'
+  | 'spatial';
 
 export interface PieceSkinPalette {
   id: string;
   name: string;
   description: string;
   priceCoins: number;
+  pieceSet?: PieceSetType;
   whiteFill: string;
   whiteStroke: string;
   whiteDetail: string;

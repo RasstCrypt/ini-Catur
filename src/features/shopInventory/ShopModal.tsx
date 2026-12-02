@@ -8,8 +8,10 @@ import {
   SHOP_SPECIAL_ITEMS,
   SHOP_TABS,
   THEME_SKINS,
+  getBoardSquareStyle,
   getRemainingShopAds,
   isCosmeticOwned,
+  resolvePieceSet,
 } from './index';
 import type {
   CosmeticSlot,
@@ -200,15 +202,16 @@ export function ShopModal({
                   className="p-2.5 rounded-xl bg-[#13171C] border border-white/8 flex flex-col gap-2"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    {/* Lightweight 2x2 Hex Swatch */}
+                    {/* Lightweight 2x2 CSS Solid / Gradient Swatch */}
                     <div
                       className="w-10 h-10 rounded-lg overflow-hidden grid grid-cols-2 grid-rows-2 border border-white/15 shrink-0"
+                      style={{ backgroundColor: board.frameHex }}
                       aria-hidden="true"
                     >
-                      <span style={{ backgroundColor: board.lightHex }} />
-                      <span style={{ backgroundColor: board.darkHex }} />
-                      <span style={{ backgroundColor: board.darkHex }} />
-                      <span style={{ backgroundColor: board.lightHex }} />
+                      <span style={getBoardSquareStyle(board, true)} />
+                      <span style={getBoardSquareStyle(board, false)} />
+                      <span style={getBoardSquareStyle(board, false)} />
+                      <span style={getBoardSquareStyle(board, true)} />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-bold text-white truncate">
@@ -251,6 +254,7 @@ export function ShopModal({
                         type="n"
                         color="w"
                         skin={piece}
+                        pieceSet={resolvePieceSet(piece)}
                         className="w-8 h-8"
                       />
                     </div>

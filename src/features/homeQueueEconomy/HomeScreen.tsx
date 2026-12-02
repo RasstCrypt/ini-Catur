@@ -184,7 +184,7 @@ export function HomeScreen({
               Ini catur
             </h1>
             <p className="text-[11px] sm:text-xs text-[#9AA4B2] mt-0.5">
-              Catur 1v1 Portrait · Online · Friends · AI WNI
+               · Online · Friends · AI · © 2026 RastCrypt™
             </p>
           </div>
 

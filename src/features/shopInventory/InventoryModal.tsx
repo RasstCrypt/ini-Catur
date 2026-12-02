@@ -5,10 +5,12 @@ import {
   BOARD_SKINS,
   PIECE_SKINS,
   THEME_SKINS,
+  getBoardSquareStyle,
   getEffectiveEquippedBoard,
   getEffectiveEquippedPiece,
   getEffectiveEquippedTheme,
   isCosmeticOwned,
+  resolvePieceSet,
 } from './index';
 import type { CosmeticSlot, InventoryState } from './types';
 
@@ -122,12 +124,13 @@ export function InventoryModal({
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
                       className="w-10 h-10 rounded-lg overflow-hidden grid grid-cols-2 grid-rows-2 border border-white/15 shrink-0"
+                      style={{ backgroundColor: board.frameHex }}
                       aria-hidden="true"
                     >
-                      <span style={{ backgroundColor: board.lightHex }} />
-                      <span style={{ backgroundColor: board.darkHex }} />
-                      <span style={{ backgroundColor: board.darkHex }} />
-                      <span style={{ backgroundColor: board.lightHex }} />
+                      <span style={getBoardSquareStyle(board, true)} />
+                      <span style={getBoardSquareStyle(board, false)} />
+                      <span style={getBoardSquareStyle(board, false)} />
+                      <span style={getBoardSquareStyle(board, true)} />
                     </div>
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-white truncate">
@@ -170,7 +173,13 @@ export function InventoryModal({
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-10 h-10 rounded-lg bg-[#232931] border border-white/12 flex items-center justify-center shrink-0">
-                      <ChessPiece type="n" color="w" skin={piece} className="w-8 h-8" />
+                      <ChessPiece
+                        type="n"
+                        color="w"
+                        skin={piece}
+                        pieceSet={resolvePieceSet(piece)}
+                        className="w-8 h-8"
+                      />
                     </div>
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-white truncate">

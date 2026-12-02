@@ -6,6 +6,8 @@ import {
 } from '../profileProgression';
 import type { PlayerIdentityBinding } from '../profileProgression';
 import {
+  DEFAULT_BOARD_SKIN_ID,
+  DEFAULT_OWNED_BOARD_IDS,
   createInitialInventoryState,
   createInitialShopAdsState,
 } from '../shopInventory';
@@ -237,6 +239,19 @@ export function loadPersistedAppState(): PersistedAppState {
       inventory: {
         ...fallback.inventory,
         ...parsed.inventory,
+        ownedBoardIds: Array.from(
+          new Set([
+            ...DEFAULT_OWNED_BOARD_IDS,
+            ...(Array.isArray(parsed.inventory.ownedBoardIds)
+              ? parsed.inventory.ownedBoardIds
+              : []),
+          ])
+        ),
+        equippedBoardId:
+          parsed.inventory.equippedBoardId &&
+          parsed.inventory.equippedBoardId !== 'vip_gold'
+            ? parsed.inventory.equippedBoardId
+            : DEFAULT_BOARD_SKIN_ID,
       },
       shopAds: {
         ...fallback.shopAds,

@@ -1,6 +1,7 @@
 import { memo, useMemo } from 'react';
 import { FILES, RANKS, findKing } from '../../engine/rules';
 import type { Board, Color, LegalMove, PendingPromotion, Square } from '../../engine/rules';
+import { getBoardSquareStyle, resolvePieceSet } from '../../features/shopInventory';
 import type { BoardSkinPalette, PieceSkinPalette } from '../../features/shopInventory';
 import { ChessPiece } from './ChessPiece';
 
@@ -53,9 +54,26 @@ export const ChessBoard = memo(function ChessBoard({
     return map;
   }, [legalMoves]);
 
-  const lightHex = boardSkin?.lightHex ?? '#EAE4D7';
-  const darkHex = boardSkin?.darkHex ?? '#5B7A67';
-  const frameHex = boardSkin?.frameHex ?? '#2A332D';
+  const resolvedBoardSkin = useMemo<
+    Pick<
+      BoardSkinPalette,
+      'lightHex' | 'darkHex' | 'lightBackgroundImage' | 'darkBackgroundImage' | 'frameHex'
+    >
+  >(
+    () =>
+      boardSkin ?? {
+        lightHex: '#EAE4D7',
+        darkHex: '#5B7A67',
+        frameHex: '#2A332D',
+      },
+    [boardSkin]
+  );
+  const lightHex = resolvedBoardSkin.lightHex;
+  const darkHex = resolvedBoardSkin.darkHex;
+  const frameHex = resolvedBoardSkin.frameHex;
+  const hasGradientSkin = Boolean(
+    resolvedBoardSkin.lightBackgroundImage || resolvedBoardSkin.darkBackgroundImage
+  );
 
   return (
     <div
@@ -88,8 +106,11 @@ export const ChessBoard = memo(function ChessBoard({
               }
             }
 
-            const squareBg = isLight ? lightHex : darkHex;
+            const squareStyle = getBoardSquareStyle(resolvedBoardSkin, isLight);
             const coordColorHex = isLight ? darkHex : lightHex;
+            const coordTextShadow = hasGradientSkin
+              ? '0 1px 2px rgba(0, 0, 0, 0.55)'
+              : undefined;
 
             const showHighlight = isSelected || isLastFrom || isLastTo;
 
@@ -102,7 +123,7 @@ export const ChessBoard = memo(function ChessBoard({
                 aria-label={`${FILES[col]}${RANKS[row]}${
                   displayPiece ? ` (${displayPiece.color === 'w' ? 'Putih' : 'Hitam'})` : ''
                 }`}
-                style={{ backgroundColor: squareBg }}
+                style={squareStyle}
                 className={`relative flex items-center justify-center p-0 border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400 ${
                   disabled ? 'cursor-default' : 'cursor-pointer'
                 }`}
@@ -111,7 +132,9 @@ export const ChessBoard = memo(function ChessBoard({
                 {showHighlight && (
                   <span
                     className={`absolute inset-0 pointer-events-none ${
-                      isSelected ? 'bg-amber-400/45' : 'bg-amber-300/30'
+                      isSelected
+                        ? 'bg-amber-400/50 ring-2 ring-inset ring-amber-300/90'
+                        : 'bg-amber-300/35 ring-1 ring-inset ring-amber-300/65'
                     }`}
                   />
                 )}
@@ -122,8 +145,8 @@ export const ChessBoard = memo(function ChessBoard({
                     className="absolute inset-0 pointer-events-none"
                     style={{
                       background:
-                        'radial-gradient(circle, rgba(220,38,38,0.62) 0%, rgba(220,38,38,0.22) 62%, transparent 82%)',
-                      boxShadow: 'inset 0 0 0 2px rgba(239,68,68,0.75)',
+                        'radial-gradient(circle, rgba(220,38,38,0.68) 0%, rgba(220,38,38,0.28) 62%, transparent 82%)',
+                      boxShadow: 'inset 0 0 0 2.5px rgba(239,68,68,0.9)',
                     }}
                   />
                 )}
@@ -131,8 +154,8 @@ export const ChessBoard = memo(function ChessBoard({
                 {/* Thin rank coordinate (1-8 / 8-1) on left edge of screen */}
                 {displayCol === 0 && (
                   <span
-                    style={{ color: coordColorHex }}
-                    className="absolute top-[2px] left-[3px] text-[10px] leading-none font-semibold opacity-75 pointer-events-none"
+                    style={{ color: coordColorHex, textShadow: coordTextShadow }}
+                    className="absolute top-[2px] left-[3px] text-[10px] leading-none font-semibold opacity-85 pointer-events-none"
                   >
                     {RANKS[row]}
                   </span>
@@ -141,8 +164,8 @@ export const ChessBoard = memo(function ChessBoard({
                 {/* Thin file coordinate (a-h / h-a) on bottom edge of screen */}
                 {displayRow === 7 && (
                   <span
-                    style={{ color: coordColorHex }}
-                    className="absolute bottom-[2px] right-[3px] text-[10px] leading-none font-semibold opacity-75 pointer-events-none"
+                    style={{ color: coordColorHex, textShadow: coordTextShadow }}
+                    className="absolute bottom-[2px] right-[3px] text-[10px] leading-none font-semibold opacity-85 pointer-events-none"
                   >
                     {FILES[col]}
                   </span>
@@ -154,6 +177,7 @@ export const ChessBoard = memo(function ChessBoard({
                     type={displayPiece.type}
                     color={displayPiece.color}
                     skin={pieceSkin}
+                    pieceSet={resolvePieceSet(pieceSkin)}
                     className="relative z-10 w-[86%] h-[86%] transition-transform duration-100"
                   />
                 )}
@@ -161,9 +185,9 @@ export const ChessBoard = memo(function ChessBoard({
                 {/* Legal move target indicator */}
                 {legalMove && !disabled && (
                   displayPiece ? (
-                    <span className="absolute inset-[6%] rounded-full border-[3px] border-black/25 pointer-events-none z-20" />
+                    <span className="absolute inset-[6%] rounded-full border-[3px] border-black/35 ring-1 ring-white/45 pointer-events-none z-20" />
                   ) : (
-                    <span className="w-[28%] h-[28%] rounded-full bg-black/22 pointer-events-none z-20" />
+                    <span className="w-[28%] h-[28%] rounded-full bg-black/30 ring-2 ring-white/50 pointer-events-none z-20" />
                   )
                 )}
               </button>

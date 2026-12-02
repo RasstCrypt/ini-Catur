@@ -12,6 +12,7 @@ import type {
   BoardSkinPalette,
   CosmeticSlot,
   InventoryState,
+  PieceSetType,
   PieceSkinPalette,
   ShopAdsState,
   ThemeSkinPalette,
@@ -20,12 +21,42 @@ import type {
 export * from './types';
 export * from './shopConfig';
 
+export const DEFAULT_BOARD_SKIN_ID = 'rainbow';
+export const DEFAULT_PIECE_SET: PieceSetType = 'standard';
+
+export const DEFAULT_OWNED_BOARD_IDS: readonly string[] = [
+  'rainbow',
+  'violet_eclipse',
+  'iris_pulse',
+  'frost_mist',
+  'cyber_moss',
+  'classic_green',
+];
+
+export function resolvePieceSet(
+  skin?: Pick<PieceSkinPalette, 'pieceSet'>
+): PieceSetType {
+  return skin?.pieceSet ?? DEFAULT_PIECE_SET;
+}
+
+export function getBoardSquareStyle(
+  board: Pick<
+    BoardSkinPalette,
+    'lightHex' | 'darkHex' | 'lightBackgroundImage' | 'darkBackgroundImage'
+  >,
+  isLight: boolean
+): { backgroundColor: string; backgroundImage?: string } {
+  const backgroundColor = isLight ? board.lightHex : board.darkHex;
+  const backgroundImage = isLight ? board.lightBackgroundImage : board.darkBackgroundImage;
+  return backgroundImage ? { backgroundColor, backgroundImage } : { backgroundColor };
+}
+
 export function createInitialInventoryState(): InventoryState {
   return {
-    ownedBoardIds: ['classic_green'],
+    ownedBoardIds: [...DEFAULT_OWNED_BOARD_IDS],
     ownedPieceIds: ['classic_ivory'],
     ownedThemeIds: ['theme_dark'],
-    equippedBoardId: 'classic_green',
+    equippedBoardId: DEFAULT_BOARD_SKIN_ID,
     equippedPieceId: 'classic_ivory',
     equippedThemeId: 'theme_dark',
   };
@@ -97,7 +128,7 @@ export function getEffectiveEquippedBoard(
 ): BoardSkinPalette {
   const id = inventory.equippedBoardId;
   const available = isCosmeticOwned(inventory, 'board', id, vipActive, supporterOwned);
-  const resolvedId = available ? id : 'classic_green';
+  const resolvedId = available ? id : DEFAULT_BOARD_SKIN_ID;
   return BOARD_SKINS.find((b) => b.id === resolvedId) ?? BOARD_SKINS[0];
 }
 
