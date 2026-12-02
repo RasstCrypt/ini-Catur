@@ -101,6 +101,7 @@ export interface OnlineMatchRow {
   end_reason: string | null;
   white_last_seen: string | null;
   black_last_seen: string | null;
+  settled_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }

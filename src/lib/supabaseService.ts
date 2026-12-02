@@ -21,9 +21,21 @@ import type {
 const FRIEND_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function generateSixCharRoomCode(): string {
+  const len = FRIEND_CODE_ALPHABET.length;
+  const cryptoApi = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
   let code = '';
+
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    cryptoApi.getRandomValues(bytes);
+    for (let i = 0; i < 6; i += 1) {
+      code += FRIEND_CODE_ALPHABET[bytes[i] % len];
+    }
+    return code;
+  }
+
   for (let i = 0; i < 6; i += 1) {
-    code += FRIEND_CODE_ALPHABET[Math.floor(Math.random() * FRIEND_CODE_ALPHABET.length)];
+    code += FRIEND_CODE_ALPHABET[Math.floor(Math.random() * len)];
   }
   return code;
 }
@@ -37,50 +49,67 @@ function isSafeDownloadUrl(url: string): boolean {
   }
 }
 
-async function upsertPlayerWithError(
+function getProfileSyncSignature(
   profile: ProfileProgressionState,
   rating: number
-): Promise<{ ok: boolean; error?: string }> {
+): string {
+  const activeTitle = getEffectiveActiveTitle(rating, profile);
+  return `${profile.playerId}\0${profile.playerName.trim()}\0${activeTitle}`;
+}
+
+let lastSyncedProfileSignature: string | null = null;
+
+export function hasUnsyncedProfileChanges(
+  profile: ProfileProgressionState,
+  rating: number
+): boolean {
+  return getProfileSyncSignature(profile, rating) !== lastSyncedProfileSignature;
+}
+
+async function upsertPlayerWithError(
+  profile: ProfileProgressionState,
+  rating: number,
+  options?: { force?: boolean }
+): Promise<{ ok: boolean; error?: string; player?: PlayerRow }> {
   if (!isSupabaseAvailable() || !supabase) {
     return { ok: false, error: 'Supabase belum aktif atau perangkat offline.' };
   }
 
-  try {
-    const payload: PlayerRow = {
-      player_id: profile.playerId,
-      username: profile.playerName,
-      rating,
-      wins: profile.stats.wins,
-      losses: profile.stats.losses,
-      draws: profile.stats.draws,
-      ranked_win_streak: profile.stats.rankedWinStreak,
-      best_ranked_win_streak: profile.stats.bestRankedWinStreak,
-      active_title: getEffectiveActiveTitle(rating, profile),
-      legend_permanent: profile.legendPermanent,
-      updated_at: new Date().toISOString(),
-    };
+  const syncSignature = getProfileSyncSignature(profile, rating);
+  if (!options?.force && syncSignature === lastSyncedProfileSignature) {
+    return { ok: true };
+  }
 
-    const { error } = await supabase
-      .from('players')
-      .upsert(payload, { onConflict: 'player_id' });
+  try {
+    const { data, error } = await supabase.rpc('sync_player_profile', {
+      p_player_id: profile.playerId,
+      p_username: profile.playerName,
+      p_active_title: getEffectiveActiveTitle(rating, profile),
+    });
 
     if (error) {
-      console.error('[Supabase:players.upsert]', error.message, error);
+      console.error('[Supabase:rpc.sync_player_profile]', error.message, error);
       return { ok: false, error: error.message };
     }
-    return { ok: true };
+
+    lastSyncedProfileSignature = syncSignature;
+    return {
+      ok: true,
+      player: (data ?? undefined) as PlayerRow | undefined,
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error('[Supabase:players.upsert]', msg, err);
+    console.error('[Supabase:rpc.sync_player_profile]', msg, err);
     return { ok: false, error: msg };
   }
 }
 
 export async function syncPlayerToSupabase(
   profile: ProfileProgressionState,
-  rating: number
+  rating: number,
+  options?: { force?: boolean }
 ): Promise<boolean> {
-  const res = await upsertPlayerWithError(profile, rating);
+  const res = await upsertPlayerWithError(profile, rating, options);
   return res.ok;
 }
 
@@ -272,8 +301,20 @@ export async function searchOrJoinOnlineMatch(params: {
   const stake = mode === 'casual' ? 0 : coinStake;
 
   try {
-    // a. Upsert player profile into players table first
-    const syncRes = await upsertPlayerWithError(profile, rating);
+    // a. Ensure profile is synced (no-op if unchanged since last sync) in parallel with searching waiting opponents
+    const [syncRes, waitingResult] = await Promise.all([
+      upsertPlayerWithError(profile, rating),
+      supabase
+        .from('matchmaking_queue')
+        .select('*')
+        .eq('status', 'waiting')
+        .eq('mode', mode)
+        .eq('coin_stake', stake)
+        .neq('player_id', profile.playerId)
+        .order('created_at', { ascending: true })
+        .limit(5),
+    ]);
+
     if (!syncRes.ok) {
       return {
         kind: 'error',
@@ -281,27 +322,7 @@ export async function searchOrJoinOnlineMatch(params: {
       };
     }
 
-    // Clean any stale previous queue entry for this player before searching
-    const { error: cleanErr } = await supabase
-      .from('matchmaking_queue')
-      .delete()
-      .eq('player_id', profile.playerId);
-
-    if (cleanErr) {
-      console.error('[Supabase:matchmaking_queue.delete]', cleanErr.message, cleanErr);
-    }
-
-    // b. Look for waiting opponent in matchmaking_queue with same mode, same stake, different player_id
-    const { data: waitingList, error: queryError } = await supabase
-      .from('matchmaking_queue')
-      .select('*')
-      .eq('status', 'waiting')
-      .eq('mode', mode)
-      .eq('coin_stake', stake)
-      .neq('player_id', profile.playerId)
-      .order('created_at', { ascending: true })
-      .limit(5);
-
+    const { data: waitingList, error: queryError } = waitingResult;
     if (queryError) {
       console.error('[Supabase:matchmaking_queue.select]', queryError.message, queryError);
       return {
@@ -316,7 +337,7 @@ export async function searchOrJoinOnlineMatch(params: {
       candidates.find((c) => c.time_control === timeControl) ?? candidates[0];
 
     if (opponentRow) {
-      // c. Randomize White/Black fairly, create online_matches row, then update opponent's queue row
+      // b. Randomize White/Black fairly and create online_matches row
       const localIsWhite = Math.random() < 0.5;
       const whitePlayerId = localIsWhite ? profile.playerId : opponentRow.player_id;
       const blackPlayerId = localIsWhite ? opponentRow.player_id : profile.playerId;
@@ -355,25 +376,40 @@ export async function searchOrJoinOnlineMatch(params: {
 
       const matchRow = createdMatch as OnlineMatchRow;
 
-      // Atomically claim the waiting opponent row
-      const { data: claimedQueue, error: claimErr } = await supabase
-        .from('matchmaking_queue')
-        .update({
-          status: 'matched',
-          match_id: matchRow.id,
-          updated_at: nowIso,
-        })
-        .eq('player_id', opponentRow.player_id)
-        .eq('status', 'waiting')
-        .select('*')
-        .maybeSingle();
+      // Atomically claim the waiting opponent row while fetching their profile & clearing any stale self queue entry
+      const [claimRes, opponentProfile, selfCleanRes] = await Promise.all([
+        supabase
+          .from('matchmaking_queue')
+          .update({
+            status: 'matched',
+            match_id: matchRow.id,
+            updated_at: nowIso,
+          })
+          .eq('player_id', opponentRow.player_id)
+          .eq('status', 'waiting')
+          .select('*')
+          .maybeSingle(),
+        fetchPlayerById(opponentRow.player_id),
+        supabase
+          .from('matchmaking_queue')
+          .delete()
+          .eq('player_id', profile.playerId),
+      ]);
 
+      if (selfCleanRes.error) {
+        console.error(
+          '[Supabase:matchmaking_queue.delete]',
+          selfCleanRes.error.message,
+          selfCleanRes.error
+        );
+      }
+
+      const { data: claimedQueue, error: claimErr } = claimRes;
       if (claimErr) {
         console.error('[Supabase:matchmaking_queue.update]', claimErr.message, claimErr);
       }
 
       if (!claimErr && claimedQueue) {
-        const opponentProfile = await fetchPlayerById(opponentRow.player_id);
         return {
           kind: 'matched',
           match: matchRow,
@@ -386,7 +422,7 @@ export async function searchOrJoinOnlineMatch(params: {
       await supabase.from('online_matches').delete().eq('id', matchRow.id);
     }
 
-    // d. No opponent found -> insert self into matchmaking_queue with status = 'waiting'
+    // c. No opponent found -> upsert self into matchmaking_queue with status = 'waiting'
     const { error: insertQueueErr } = await supabase
       .from('matchmaking_queue')
       .upsert(
@@ -538,7 +574,7 @@ export async function createFriendOnlineRoom(params: {
     let created: OnlineMatchRow | null = null;
     let lastErrorMessage = 'Unknown error';
 
-    // Retry once if random 6-char code collides
+    // Retry only when random 6-char room_code hits unique_violation (23505)
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const roomCode = generateSixCharRoomCode();
       const { data, error } = await supabase
@@ -565,10 +601,16 @@ export async function createFriendOnlineRoom(params: {
       if (error) {
         lastErrorMessage = error.message;
         console.error('[Supabase:online_matches.createFriendRoom]', error.message, error);
-      } else if (data) {
-        created = data as OnlineMatchRow;
+        if (error.code === '23505') {
+          continue;
+        }
         break;
       }
+
+      if (data) {
+        created = data as OnlineMatchRow;
+      }
+      break;
     }
 
     if (!created) {
@@ -745,40 +787,26 @@ export async function cancelFriendOnlineRoom(matchId: string): Promise<void> {
 }
 
 export async function rematchFriendOnlineRoom(
-  previousMatch: OnlineMatchRow
+  previousMatch: OnlineMatchRow,
+  playerId: string
 ): Promise<OnlineMatchRow | null> {
   if (!isSupabaseAvailable() || !supabase) return null;
 
   try {
-    const nowIso = new Date().toISOString();
-    // Auto-swap Putih <-> Hitam for rematch on the same room
-    const { data, error } = await supabase
-      .from('online_matches')
-      .update({
-        white_player_id: previousMatch.black_player_id,
-        black_player_id: previousMatch.white_player_id,
-        status: 'active',
-        fen: START_FEN,
-        last_move: null,
-        turn: 'w',
-        winner_color: null,
-        end_reason: null,
-        white_last_seen: nowIso,
-        black_last_seen: nowIso,
-        updated_at: nowIso,
-      })
-      .eq('id', previousMatch.id)
-      .select('*')
-      .maybeSingle();
+    // Auto-swap Putih <-> Hitam for rematch on the server
+    const { data, error } = await supabase.rpc('rematch_friend_online_room', {
+      p_match_id: previousMatch.id,
+      p_player_id: playerId,
+    });
 
     if (error) {
-      console.error('[Supabase:online_matches.rematchFriendRoom]', error.message, error);
+      console.error('[Supabase:rpc.rematch_friend_online_room]', error.message, error);
       return null;
     }
     if (!data) return null;
     return data as OnlineMatchRow;
   } catch (err) {
-    console.error('[Supabase:online_matches.rematchFriendRoom]', err);
+    console.error('[Supabase:rpc.rematch_friend_online_room]', err);
     return null;
   }
 }
@@ -791,8 +819,10 @@ export type OnlineBroadcastEvent =
 
 export function subscribeOnlineMatch(params: {
   matchId: string;
+  playerId: string;
   onRowUpdate: (row: OnlineMatchRow) => void;
   onBroadcastEvent?: (event: OnlineBroadcastEvent) => void;
+  onOpponentPresenceChange?: (isPresent: boolean) => void;
 }): {
   sendBroadcast: (event: OnlineBroadcastEvent) => void;
   unsubscribe: () => void;
@@ -804,8 +834,22 @@ export function subscribeOnlineMatch(params: {
     };
   }
 
-  const channel: RealtimeChannel = supabase
-    .channel(`online_match:${params.matchId}`)
+  const channel: RealtimeChannel = supabase.channel(`online_match:${params.matchId}`, {
+    config: {
+      presence: {
+        key: params.playerId,
+      },
+    },
+  });
+
+  const syncOpponentPresence = () => {
+    if (!params.onOpponentPresenceChange) return;
+    const state = channel.presenceState();
+    const hasOpponent = Object.keys(state).some((key) => key !== params.playerId);
+    params.onOpponentPresenceChange(hasOpponent);
+  };
+
+  channel
     .on(
       'postgres_changes',
       {
@@ -825,7 +869,19 @@ export function subscribeOnlineMatch(params: {
         params.onBroadcastEvent(payload.payload as OnlineBroadcastEvent);
       }
     })
-    .subscribe();
+    .on('presence', { event: 'sync' }, syncOpponentPresence)
+    .on('presence', { event: 'join' }, syncOpponentPresence)
+    .on('presence', { event: 'leave' }, syncOpponentPresence)
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        void channel
+          .track({
+            player_id: params.playerId,
+            online_at: new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
+    });
 
   return {
     sendBroadcast: (event: OnlineBroadcastEvent) => {
@@ -838,6 +894,7 @@ export function subscribeOnlineMatch(params: {
         .catch(() => {});
     },
     unsubscribe: () => {
+      void channel.untrack().catch(() => {});
       supabase?.removeChannel(channel).catch(() => {});
     },
   };
@@ -845,6 +902,7 @@ export function subscribeOnlineMatch(params: {
 
 export async function pushOnlineMatchMove(params: {
   matchId: string;
+  playerId: string;
   fen: string;
   lastMove: LastMovePayload;
   turn: Color;
@@ -853,92 +911,65 @@ export async function pushOnlineMatchMove(params: {
   if (!isSupabaseAvailable() || !supabase) return false;
 
   try {
-    const updatePayload: Partial<OnlineMatchRow> = {
-      fen: params.fen,
-      last_move: params.lastMove,
-      turn: params.turn,
-      updated_at: new Date().toISOString(),
-    };
+    let resultStatus: 'playing' | 'checkmate' | 'draw' = 'playing';
+    let winnerColor: Color | null = null;
+    let endReason: string | null = null;
 
     if (params.result.status === 'checkmate') {
-      updatePayload.status = 'finished';
-      updatePayload.winner_color = params.result.winner;
-      updatePayload.end_reason = 'checkmate';
+      resultStatus = 'checkmate';
+      winnerColor = params.result.winner;
+      endReason = 'checkmate';
     } else if (params.result.status === 'draw') {
-      updatePayload.status = 'finished';
-      updatePayload.winner_color = null;
-      updatePayload.end_reason = params.result.reason;
+      resultStatus = 'draw';
+      winnerColor = null;
+      endReason = params.result.reason;
     }
 
-    const { error } = await supabase
-      .from('online_matches')
-      .update(updatePayload)
-      .eq('id', params.matchId);
+    const { error } = await supabase.rpc('submit_online_match_move', {
+      p_match_id: params.matchId,
+      p_player_id: params.playerId,
+      p_fen: params.fen,
+      p_last_move: params.lastMove,
+      p_next_turn: params.turn,
+      p_result_status: resultStatus,
+      p_winner_color: winnerColor,
+      p_end_reason: endReason,
+    });
 
     if (error) {
-      console.error('[Supabase:online_matches.pushMove]', error.message, error);
+      console.error('[Supabase:rpc.submit_online_match_move]', error.message, error);
       return false;
     }
     return true;
   } catch (err) {
-    console.error('[Supabase:online_matches.pushMove]', err);
+    console.error('[Supabase:rpc.submit_online_match_move]', err);
     return false;
   }
 }
 
 export async function pushOnlineMatchFinish(params: {
   matchId: string;
-  winnerColor: Color | null;
+  playerId: string;
+  /** Derived authoritatively by server RPC; kept optional for caller clarity */
+  winnerColor?: Color | null;
   endReason: string;
 }): Promise<boolean> {
   if (!isSupabaseAvailable() || !supabase) return false;
 
   try {
-    const { error } = await supabase
-      .from('online_matches')
-      .update({
-        status: 'finished',
-        winner_color: params.winnerColor,
-        end_reason: params.endReason,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', params.matchId)
-      .neq('status', 'finished');
+    const { error } = await supabase.rpc('finish_online_match', {
+      p_match_id: params.matchId,
+      p_player_id: params.playerId,
+      p_end_reason: params.endReason,
+    });
 
     if (error) {
-      console.error('[Supabase:online_matches.pushFinish]', error.message, error);
+      console.error('[Supabase:rpc.finish_online_match]', error.message, error);
       return false;
     }
     return true;
   } catch (err) {
-    console.error('[Supabase:online_matches.pushFinish]', err);
+    console.error('[Supabase:rpc.finish_online_match]', err);
     return false;
-  }
-}
-
-export async function sendOnlineMatchHeartbeat(params: {
-  matchId: string;
-  color: Color;
-}): Promise<void> {
-  if (!isSupabaseAvailable() || !supabase) return;
-
-  try {
-    const nowIso = new Date().toISOString();
-    const payload =
-      params.color === 'w'
-        ? { white_last_seen: nowIso }
-        : { black_last_seen: nowIso };
-
-    const { error } = await supabase
-      .from('online_matches')
-      .update(payload)
-      .eq('id', params.matchId)
-      .eq('status', 'active');
-
-    if (error) {
-      console.error('[Supabase:online_matches.heartbeat]', error.message, error);
-    }
-  } catch (err) {
-    console.error('[Supabase:online_matches.heartbeat]', err);
   }
 }

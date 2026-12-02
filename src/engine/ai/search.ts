@@ -11,6 +11,7 @@ import type {
   Color,
   GameState,
   LegalMove,
+  Piece,
   PromotionPieceType,
   Square,
 } from '../rules';
@@ -20,8 +21,72 @@ import { moveToUci, pickWniBookCandidates } from './wniBook';
 
 const INF = 1_000_000;
 const MATE_SCORE = 900_000;
+const PROMO_QUEEN_W: Piece = { color: 'w', type: 'q' };
+const PROMO_QUEEN_B: Piece = { color: 'b', type: 'q' };
 
 class SearchTimeoutError extends Error {}
+
+function doesMoveGiveCheck(
+  board: Board,
+  move: LegalMove,
+  enemyColor: Color
+): boolean {
+  const fromRow = move.from.row;
+  const fromCol = move.from.col;
+  const piece = board[fromRow][fromCol];
+  if (!piece) return isKingInCheck(board, enemyColor);
+
+  const toRow = move.to.row;
+  const toCol = move.to.col;
+  const prevTarget = board[toRow][toCol];
+
+  let epCaptured: Piece | null = null;
+  let castledRook: Piece | null = null;
+  let prevRookTarget: Piece | null = null;
+  let rookFromCol = -1;
+  let rookToCol = -1;
+
+  board[fromRow][fromCol] = null;
+
+  if (move.isEnPassant) {
+    epCaptured = board[fromRow][toCol];
+    board[fromRow][toCol] = null;
+  }
+
+  if (move.isCastling) {
+    if (move.isCastling === 'k') {
+      rookFromCol = 7;
+      rookToCol = 5;
+    } else {
+      rookFromCol = 0;
+      rookToCol = 3;
+    }
+    castledRook = board[fromRow][rookFromCol];
+    prevRookTarget = board[fromRow][rookToCol];
+    board[fromRow][rookFromCol] = null;
+    board[fromRow][rookToCol] = castledRook;
+  }
+
+  board[toRow][toCol] = move.isPromotion
+    ? piece.color === 'w'
+      ? PROMO_QUEEN_W
+      : PROMO_QUEEN_B
+    : piece;
+
+  try {
+    return isKingInCheck(board, enemyColor);
+  } finally {
+    board[fromRow][fromCol] = piece;
+    board[toRow][toCol] = prevTarget;
+    if (move.isEnPassant) {
+      board[fromRow][toCol] = epCaptured;
+    }
+    if (move.isCastling) {
+      board[fromRow][rookFromCol] = castledRook;
+      board[fromRow][rookToCol] = prevRookTarget;
+    }
+  }
+}
 
 function getPromotionChoice(level: AiSearchOptions['level']): PromotionPieceType {
   if (level === 'easy' && Math.random() < 0.25) {
@@ -80,7 +145,8 @@ function quiescence(
   alpha: number,
   beta: number,
   qDepth: number,
-  ctx: SearchContext
+  ctx: SearchContext,
+  precomputedMoves?: LegalMove[]
 ): number {
   ctx.nodes++;
   if ((ctx.nodes & 255) === 0 && performance.now() >= ctx.deadline) {
@@ -100,21 +166,22 @@ function quiescence(
     if (standPat < beta) beta = standPat;
   }
 
-  const allMoves = getAllLegalMoves(board, turn, castling, enPassantTarget);
+  const allMoves =
+    precomputedMoves ?? getAllLegalMoves(board, turn, castling, enPassantTarget);
   const nextTurn = opponentOf(turn);
 
   // Include captures, promotions, and (for WNI at qDepth >= 2) direct checking moves
-  const tacticalCandidates = allMoves.filter((m) => {
-    if (m.captured || m.isPromotion) return true;
-    if (ctx.level === 'wni' && qDepth >= 2) {
-      const nb = simulateMoveOnBoard(board, m, 'q');
-      return isKingInCheck(nb, nextTurn);
+  const checkWniChecks = ctx.level === 'wni' && qDepth >= 2;
+  const tacticalCandidates: LegalMove[] = [];
+  for (let i = 0; i < allMoves.length; i++) {
+    const m = allMoves[i];
+    if (m.captured || m.isPromotion || (checkWniChecks && doesMoveGiveCheck(board, m, nextTurn))) {
+      tacticalCandidates.push(m);
     }
-    return false;
-  });
+  }
 
+  if (tacticalCandidates.length === 0) return standPat;
   const tacticalMoves = orderMoves(tacticalCandidates);
-  if (tacticalMoves.length === 0) return standPat;
 
   if (isMax) {
     let best = standPat;
@@ -200,7 +267,8 @@ function alphaBeta(
         alpha,
         beta,
         quiescenceDepth,
-        ctx
+        ctx,
+        legalMoves
       );
     }
     return evaluateBoard(board, ctx.rootColor, ctx.level);
@@ -269,11 +337,10 @@ interface ScoredMove {
 }
 
 function getWniTempoBonus(board: Board, move: LegalMove, rootColor: Color): number {
-  const nextBoard = simulateMoveOnBoard(board, move, 'q');
   const enemy = opponentOf(rootColor);
   let bonus = 0;
 
-  if (isKingInCheck(nextBoard, enemy)) bonus += 16;
+  if (doesMoveGiveCheck(board, move, enemy)) bonus += 16;
   if (move.captured) bonus += 10;
 
   // Forward aggressive direction vs passive retreat

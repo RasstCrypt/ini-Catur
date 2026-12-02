@@ -31,12 +31,39 @@ export const DAILY_CHECKIN_BASE_REWARDS: readonly number[] = [
 const STORAGE_KEY = 'ini_catur_v1_2_state';
 export const PLAYER_IDENTITY_STORAGE_KEY = 'ini_catur_player_identity_v1';
 
+let cachedIdentity: PlayerIdentityBinding | null | undefined = undefined;
+let lastSavedAppStateJson: string | null = null;
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === null || event.key === PLAYER_IDENTITY_STORAGE_KEY) {
+      cachedIdentity = undefined;
+    }
+    if (event.key === null || event.key === STORAGE_KEY) {
+      lastSavedAppStateJson = null;
+    }
+  });
+}
+
+export function clearPersistedStateCache(): void {
+  cachedIdentity = undefined;
+  lastSavedAppStateJson = null;
+}
+
 export function loadPersistedPlayerIdentity(): PlayerIdentityBinding | null {
+  if (cachedIdentity !== undefined) {
+    return cachedIdentity;
+  }
+
   try {
     const raw = window.localStorage.getItem(PLAYER_IDENTITY_STORAGE_KEY);
-    if (!raw) return null;
+    if (!raw) {
+      cachedIdentity = null;
+      return null;
+    }
     const parsed = JSON.parse(raw) as Partial<PlayerIdentityBinding>;
     if (!parsed || !isValidPlayerId(parsed.playerId)) {
+      cachedIdentity = null;
       return null;
     }
     const usernameCheck =
@@ -48,11 +75,13 @@ export function loadPersistedPlayerIdentity(): PlayerIdentityBinding | null {
       typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
         ? parsed.updatedAtMs
         : Date.now();
-    return {
+    const identity: PlayerIdentityBinding = {
       playerId: parsed.playerId,
       username,
       updatedAtMs,
     };
+    cachedIdentity = identity;
+    return identity;
   } catch {
     return null;
   }
@@ -75,9 +104,20 @@ export function savePersistedPlayerIdentity(binding: PlayerIdentityBinding): voi
       updatedAtMs:
         typeof binding.updatedAtMs === 'number' && Number.isFinite(binding.updatedAtMs)
           ? binding.updatedAtMs
-          : Date.now(),
+          : existing?.updatedAtMs ?? Date.now(),
     };
+
+    if (
+      existing &&
+      existing.playerId === payload.playerId &&
+      existing.username === payload.username &&
+      existing.updatedAtMs === payload.updatedAtMs
+    ) {
+      return;
+    }
+
     window.localStorage.setItem(PLAYER_IDENTITY_STORAGE_KEY, JSON.stringify(payload));
+    cachedIdentity = payload;
   } catch {
     // Ignore storage quota errors gracefully
   }
@@ -120,6 +160,7 @@ export function createNewAccountPersistedState(
 }
 
 export function loadPersistedAppState(): PersistedAppState {
+  clearPersistedStateCache();
   const storedIdentity = loadPersistedPlayerIdentity();
   const fallback = createNewAccountPersistedState();
   try {
@@ -232,12 +273,33 @@ export function savePersistedAppState(state: PersistedAppState): void {
             },
           };
 
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(safeState));
-    savePersistedPlayerIdentity({
-      playerId: immutablePlayerId,
-      username: safeState.profile.playerName,
-      updatedAtMs: safeState.profile.usernameUpdatedAtMs ?? Date.now(),
-    });
+    const serializedState = JSON.stringify(safeState);
+    if (serializedState !== lastSavedAppStateJson) {
+      window.localStorage.setItem(STORAGE_KEY, serializedState);
+      lastSavedAppStateJson = serializedState;
+    }
+
+    const nextUpdatedAtMs =
+      typeof safeState.profile.usernameUpdatedAtMs === 'number' &&
+      Number.isFinite(safeState.profile.usernameUpdatedAtMs)
+        ? safeState.profile.usernameUpdatedAtMs
+        : existingIdentity?.updatedAtMs ?? Date.now();
+
+    const checkedName = normalizeAndValidateUsername(safeState.profile.playerName);
+    const nextUsername = checkedName.ok ? checkedName.username : 'Kamu';
+
+    if (
+      !existingIdentity ||
+      existingIdentity.playerId !== immutablePlayerId ||
+      existingIdentity.username !== nextUsername ||
+      existingIdentity.updatedAtMs !== nextUpdatedAtMs
+    ) {
+      savePersistedPlayerIdentity({
+        playerId: immutablePlayerId,
+        username: nextUsername,
+        updatedAtMs: nextUpdatedAtMs,
+      });
+    }
   } catch {
     // Ignore storage quota errors gracefully
   }

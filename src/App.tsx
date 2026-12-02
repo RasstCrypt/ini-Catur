@@ -1,28 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { pickWniClosingLine, pickWniPlayingLine } from './components/aiChatBubble/wniLines';
-import { ChessBoard } from './components/board/ChessBoard';
-import { PlayerPanel } from './components/clock/PlayerPanel';
-import { TimeControlBar } from './components/clock/TimeControlBar';
-import { MatchActionBar } from './components/match/MatchActionBar';
-import { VsAiSetupModal } from './components/match/VsAiSetupModal';
-import { DrawOfferModal } from './components/modals/DrawOfferModal';
-import { GameResultModal } from './components/modals/GameResultModal';
-import { RankedExitModal } from './components/modals/RankedExitModal';
-import { ResignModal } from './components/modals/ResignModal';
-import { PromotionModal } from './components/promotion/PromotionModal';
-import { QuickChatPanel } from './components/quickChat/QuickChatPanel';
-import {
-  CHAT_BUBBLE_DURATION_MS,
-  CHAT_COOLDOWN_MS,
-  CHAT_MAX_PER_MATCH,
-} from './components/quickChat/constants';
-import type { ChatBubbleState, PlayerChatQuota } from './components/quickChat/constants';
-import {
-  BOT_PROFILES,
-  moveToUci,
-  requestAiMove,
-  shouldAiAcceptDraw,
-} from './engine/ai';
+import { GameArenaView } from './components/game/GameArenaView';
+import { AppModals } from './components/modals/AppModals';
+import { BOT_PROFILES, moveToUci } from './engine/ai';
 import type { BotLevel, GameMode, OnlineMatchMode } from './engine/ai';
 import {
   advanceDisconnectTimers,
@@ -36,8 +15,6 @@ import {
   settleOnlineMatchEconomy,
 } from './engine/economyRating';
 import type {
-  PlayerEconomyState,
-  RankedOutcome,
   RankedPayoutBreakdown,
   RankedStake,
   RankedTimeControlId,
@@ -51,6 +28,7 @@ import {
   createInitialMoveCounts,
   createResignResult,
   getRemainingDrawCooldown,
+  mapMatchResultToOutcome,
 } from './engine/matchState';
 import type {
   DrawCooldownState,
@@ -63,12 +41,9 @@ import {
   TIME_CONTROLS,
   applyMoveToState,
   createInitialGameState,
-  fenToGameState,
   gameStateToFen,
   getLegalMovesFrom,
   opponentOf,
-  resolveTimeoutResult,
-  START_FEN,
 } from './engine/rules';
 import type {
   Color,
@@ -79,15 +54,20 @@ import type {
   Square,
   TimeControlId,
 } from './engine/rules';
-import { FriendsLobbyModal } from './features/friendsLobby/FriendsLobbyModal';
 import {
   advanceFriendsRoomTimers,
   getNextRematchLocalColor,
 } from './features/friendsLobby';
 import type { FriendsRoom } from './features/friendsLobby';
-import { MatchmakingModal } from './features/rankedMatchmaking/MatchmakingModal';
-import { OnlineModeSelectModal } from './features/rankedMatchmaking/OnlineModeSelectModal';
-import { VsScreenOverlay } from './features/rankedMatchmaking/VsScreenOverlay';
+import { HomeScreen } from './features/homeQueueEconomy/HomeScreen';
+import {
+  getEffectiveActiveTitle,
+  recordMatchStats,
+  resolveOpponentLegendDisplay,
+  resolvePlayerNameDisplay,
+} from './features/profileProgression';
+import type { ProfileProgressionState } from './features/profileProgression';
+import { StyledPlayerName } from './features/profileProgression/StyledPlayerName';
 import {
   abortMatchmakingOnDisconnect,
   advanceRankedSearchElapsed,
@@ -97,63 +77,17 @@ import {
   startRankedSearchSession,
 } from './features/rankedMatchmaking';
 import type { RankedMatchSession } from './features/rankedMatchmaking';
-import { AdWatchModal } from './features/homeQueueEconomy/AdWatchModal';
-import { AppUpdateModal } from './features/homeQueueEconomy/AppUpdateModal';
-import { EventModal } from './features/homeQueueEconomy/EventModal';
-import { HomePopupQueueModal } from './features/homeQueueEconomy/HomePopupQueueModal';
-import { HomeScreen } from './features/homeQueueEconomy/HomeScreen';
-import {
-  SAFETY_NET_REWARD_COINS,
-  WELCOME_BONUS_COINS,
-  buildHomePopupQueue,
-  getCheckInStatusForToday,
-  getWibDateKey,
-  loadPersistedAppState,
-  savePersistedAppState,
-} from './features/homeQueueEconomy';
-import type {
-  DailyCheckInState,
-  SimulatedAdPurpose,
-} from './features/homeQueueEconomy';
-import { LeaderboardModal } from './features/profileProgression/LeaderboardModal';
-import { ProfileModal } from './features/profileProgression/ProfileModal';
-import { StyledPlayerName } from './features/profileProgression/StyledPlayerName';
-import {
-  getEffectiveActiveTitle,
-  hasActiveLegendAccess,
-  isVipActive,
-  recordMatchStats,
-  resolveOpponentLegendDisplay,
-  resolvePlayerNameDisplay,
-  syncVipExpiryNotice,
-} from './features/profileProgression';
-import type { ProfileProgressionState } from './features/profileProgression';
-import { InventoryModal } from './features/shopInventory/InventoryModal';
-import { ShopModal } from './features/shopInventory/ShopModal';
-import {
-  SHOP_AD_REWARD_COINS,
-  SUPPORTER_BONUS_COINS,
-  VIP_BONUS_COINS,
-  buyCosmeticItem,
-  claimShopAdReward,
-  computeVipExtensionExpiry,
-  equipCosmeticItem,
-  getEffectiveEquippedBoard,
-  getEffectiveEquippedPiece,
-  getEffectiveEquippedTheme,
-} from './features/shopInventory';
-import type {
-  CosmeticSlot,
-  InventoryState,
-  ShopAdsState,
-} from './features/shopInventory';
-import type { OnlineMatchRow, PlayerRow } from './lib/supabase';
+import { useAiAndWniChat } from './hooks/useAiAndWniChat';
+import { useLeaderboard } from './hooks/useLeaderboard';
+import { useMatchClock } from './hooks/useMatchClock';
+import { useOnlineMatchRealtime } from './hooks/useOnlineMatchRealtime';
+import { usePlayerProgression } from './hooks/usePlayerProgression';
+import { useQuickChat } from './hooks/useQuickChat';
+import type { OnlineMatchRow } from './lib/supabase';
 import {
   cancelFriendOnlineRoom,
   cancelMatchmakingQueue,
-  checkAppReleaseUpdate,
   createFriendOnlineRoom,
-  fetchLeaderboardData,
   fetchMyQueueStatus,
   fetchOnlineMatchById,
   fetchPlayerById,
@@ -162,46 +96,83 @@ import {
   pushOnlineMatchMove,
   rematchFriendOnlineRoom,
   searchOrJoinOnlineMatch,
-  sendOnlineMatchHeartbeat,
-  subscribeOnlineMatch,
   subscribeToMatchmakingQueue,
   syncPlayerToSupabase,
   updateFriendRoomTimeControl,
 } from './lib/supabaseService';
-import type { AppUpdateInfo, OnlineBroadcastEvent } from './lib/supabaseService';
+import type { OnlineBroadcastEvent } from './lib/supabaseService';
 import { playChessSound } from './utils/sound';
 
-const INITIAL_CHAT_QUOTA: Record<Color, PlayerChatQuota> = {
-  w: { sentCount: 0, cooldownUntilMs: 0 },
-  b: { sentCount: 0, cooldownUntilMs: 0 },
-};
+interface ResetMatchConfig {
+  mode?: GameMode;
+  botLevel?: BotLevel;
+  humanColor?: Color;
+  timeMode?: TimeControlId;
+  easyAutoPromoteQueen?: boolean;
+  wniChatEnabled?: boolean;
+}
 
 export default function App() {
-  // Tahap 5 Persisted State & Active Screen ('home' vs 'game')
-  const [initialSaved] = useState(() => loadPersistedAppState());
+  // Active Screen & Modals
   const [activeScreen, setActiveScreen] = useState<'home' | 'game'>('home');
-  const [clockNowMs, setClockNowMs] = useState(() => Date.now());
-
-  const [profile, setProfile] = useState<ProfileProgressionState>(initialSaved.profile);
-  const [inventory, setInventory] = useState<InventoryState>(initialSaved.inventory);
-  const [shopAds, setShopAds] = useState<ShopAdsState>(initialSaved.shopAds);
-  const [checkIn, setCheckIn] = useState<DailyCheckInState>(initialSaved.checkIn);
-  const [welcomeClaimed, setWelcomeClaimed] = useState<boolean>(initialSaved.welcomeClaimed);
-
-  const [dismissedSafetyNetThisVisit, setDismissedSafetyNetThisVisit] = useState(false);
-  const [dismissedCheckInThisVisit, setDismissedCheckInThisVisit] = useState(false);
   const [isShopOpen, setIsShopOpen] = useState(false);
   const [isInventoryOpen, setIsInventoryOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isEventModalOpen, setIsEventModalOpen] = useState(false);
-  const [adWatchPurpose, setAdWatchPurpose] = useState<SimulatedAdPurpose | null>(null);
+
+  // Tahap 5 Persisted Progression, Cosmetics, Popups & Supabase Startup Sync
+  const {
+    economy,
+    setEconomy,
+    profile,
+    setProfile,
+    inventory,
+    shopAds,
+    wniChatEnabled,
+    setWniChatEnabled,
+    effectiveNowMs,
+    todayWibDate,
+    vipActive,
+    legendActive,
+    equippedBoard,
+    equippedPiece,
+    equippedTheme,
+    checkInStatus,
+    homePopupQueue,
+    adWatchPurpose,
+    setAdWatchPurpose,
+    appUpdateInfo,
+    setAppUpdateInfo,
+    setDismissedSafetyNetThisVisit,
+    setDismissedCheckInThisVisit,
+    resetHomeVisitNotices,
+    handleBuyCosmetic,
+    handleEquipCosmetic,
+    handleActivateOrExtendVip,
+    handleBuySupporter,
+    handleCompleteAdWatch,
+    handleClaimWelcome,
+    handleClaimDailyCheckIn,
+  } = usePlayerProgression();
+
+  // Global Leaderboard
+  const {
+    isLeaderboardOpen,
+    setIsLeaderboardOpen,
+    leaderboardLoading,
+    leaderboardError,
+    leaderboardTopPlayers,
+    leaderboardSelfEntry,
+    leaderboardSelfRank,
+    handleLoadLeaderboard,
+    handleOpenLeaderboard,
+  } = useLeaderboard(profile, economy.rating);
 
   // Mode & AI configuration (Tahap 3)
   const [gameMode, setGameMode] = useState<GameMode>('vs_ai');
   const [botLevel, setBotLevel] = useState<BotLevel>('wni');
   const [humanColor, setHumanColor] = useState<Color>('w');
   const [easyAutoPromoteQueen, setEasyAutoPromoteQueen] = useState(false);
-  const [wniChatEnabled, setWniChatEnabled] = useState<boolean>(initialSaved.wniChatEnabled);
   const [isSetupOpen, setIsSetupOpen] = useState(false);
 
   // Tahap 1 core game state
@@ -211,11 +182,7 @@ export default function App() {
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null);
 
-  const initialMs = TIME_CONTROLS[timeMode].initialMs;
-  const [whiteTimeMs, setWhiteTimeMs] = useState<number | null>(initialMs);
-  const [blackTimeMs, setBlackTimeMs] = useState<number | null>(initialMs);
-
-  // Tahap 2 match state, disconnect timer & quick chat
+  // Tahap 2 match state & disconnect timer
   const [overrideResult, setOverrideResult] = useState<MatchResult | null>(null);
   const [moveCounts, setMoveCounts] = useState<MoveCountByColor>(() => createInitialMoveCounts());
   const [drawCooldownUntilMove, setDrawCooldownUntilMove] = useState<DrawCooldownState>(() =>
@@ -223,29 +190,11 @@ export default function App() {
   );
   const [drawOffer, setDrawOffer] = useState<DrawOfferState | null>(null);
   const [resignConfirm, setResignConfirm] = useState<ResignConfirmState | null>(null);
-
   const [disconnectState, setDisconnectState] = useState<DisconnectManagerState>(() =>
     createInitialDisconnectState()
   );
 
-  const [isChatOpen, setIsChatOpen] = useState(false);
-  const [chatQuota, setChatQuota] = useState<Record<Color, PlayerChatQuota>>(INITIAL_CHAT_QUOTA);
-  const [chatNowMs, setChatNowMs] = useState(() => Date.now());
-  const [chatBubbles, setChatBubbles] = useState<Record<Color, ChatBubbleState | null>>({
-    w: null,
-    b: null,
-  });
-  const [isOpponentMuted, setIsOpponentMuted] = useState(false);
-
-  // Tahap 3 AI runtime & WNI automated chat state
-  const [isAiThinking, setIsAiThinking] = useState(false);
-  const [wniBubbleText, setWniBubbleText] = useState<string | null>(null);
-  const [resultModalDelayed, setResultModalDelayed] = useState(false);
-  const botJustCapturedRef = useRef(false);
-  const closingSequenceTriggeredRef = useRef(false);
-
-  // Tahap 4 & Supabase Realtime: Friends Lobby, Ranked/Casual Matchmaking, Leaderboard & Auto-Update
-  const [economy, setEconomy] = useState<PlayerEconomyState>(initialSaved.economy);
+  // Tahap 4 & Supabase Realtime: Friends Lobby, Ranked/Casual Matchmaking
   const [friendsRoom, setFriendsRoom] = useState<FriendsRoom | null>(null);
   const [isFriendsModalOpen, setIsFriendsModalOpen] = useState(false);
   const [isFriendsBusy, setIsFriendsBusy] = useState(false);
@@ -259,14 +208,6 @@ export default function App() {
     legendPermanent: boolean;
   } | null>(null);
 
-  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
-  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
-  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
-  const [leaderboardTopPlayers, setLeaderboardTopPlayers] = useState<PlayerRow[]>([]);
-  const [leaderboardSelfEntry, setLeaderboardSelfEntry] = useState<PlayerRow | null>(null);
-  const [leaderboardSelfRank, setLeaderboardSelfRank] = useState<number | null>(null);
-  const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateInfo | null>(null);
-
   const [rankedSession, setRankedSession] = useState<RankedMatchSession>(() =>
     createIdleRankedSession(10, '10+2', 'ranked')
   );
@@ -278,20 +219,32 @@ export default function App() {
     newRating: number;
     newBalance: number;
   } | null>(null);
+  const [isRankedExitConfirmOpen, setIsRankedExitConfirmOpen] = useState(false);
+
+  // Shared refs for async callbacks, Realtime listeners, and clock ticks
   const rankedSettledRef = useRef(false);
   const nonRankedSettledRef = useRef(false);
   const opponentLastSeenLocalMsRef = useRef<number>(Date.now());
   const prevOpponentServerSeenRef = useRef<string | null>(null);
   const matchBroadcastRef = useRef<((event: OnlineBroadcastEvent) => void) | null>(null);
   const searchActiveRef = useRef(false);
+  const botJustCapturedRef = useRef(false);
+  const resetMatchRef = useRef<(nextConfig?: ResetMatchConfig) => void>(() => {});
 
-  const [isRankedExitConfirmOpen, setIsRankedExitConfirmOpen] = useState(false);
+  const activeScreenRef = useRef(activeScreen);
+  activeScreenRef.current = activeScreen;
 
   const gameStateRef = useRef(gameState);
   gameStateRef.current = gameState;
 
   const timeModeRef = useRef(timeMode);
   timeModeRef.current = timeMode;
+
+  const overrideResultRef = useRef(overrideResult);
+  overrideResultRef.current = overrideResult;
+
+  const moveCountsRef = useRef(moveCounts);
+  moveCountsRef.current = moveCounts;
 
   const localPlayer: Color =
     gameMode === 'vs_ai' ||
@@ -301,6 +254,9 @@ export default function App() {
       ? humanColor
       : 'w';
   const botColor: Color = opponentOf(localPlayer);
+
+  const localPlayerRef = useRef(localPlayer);
+  localPlayerRef.current = localPlayer;
 
   const botColorRef = useRef(botColor);
   botColorRef.current = botColor;
@@ -313,6 +269,93 @@ export default function App() {
   const isUnlimited = TIME_CONTROLS[timeMode].initialMs === null;
   const isPlaying = effectiveResult.status === 'playing';
   const isWniActive = gameMode === 'vs_ai' && botLevel === 'wni';
+
+  const isInBoardPlay =
+    activeScreen === 'game' &&
+    isPlaying &&
+    !isSetupOpen &&
+    rankedSession.phase !== 'vs_screen' &&
+    rankedSession.phase !== 'searching' &&
+    rankedSession.phase !== 'timeout_options';
+
+  const handleTimeoutApply = useCallback((nextState: GameState) => {
+    setGameState(nextState);
+  }, []);
+
+  // Isolated 100ms chess clock store & timeout handler
+  const { subscribeClockTime, getClockTimeMs, updateClockSide, resetClocks } = useMatchClock({
+    initialMs: TIME_CONTROLS[timeMode].initialMs,
+    isInBoardPlay,
+    isUnlimited,
+    pendingPromotion,
+    turn: gameState.turn,
+    gameStateRef,
+    overrideResultRef,
+    isOnlineRealtimeMatch,
+    onlineMatchId,
+    playerId: profile.playerId,
+    onTimeoutApply: handleTimeoutApply,
+  });
+
+  // Quick Chat state, cooldowns, bubbles & mute toggle
+  const {
+    isChatOpen,
+    setIsChatOpen,
+    chatBubbles,
+    isOpponentMuted,
+    isOpponentMutedRef,
+    localQuota,
+    chatCooldownSec,
+    chatRemainingQuota,
+    sendQuickChat,
+    handleIncomingChatBroadcast,
+    resetQuickChat,
+    handleToggleOpponentMute,
+  } = useQuickChat({
+    isPlaying,
+    localPlayer,
+    botColor,
+    isOnlineRealtimeMatch,
+    matchBroadcastRef,
+  });
+
+  // Real-time online match subscription, Presence disconnect detection & Broadcast handling
+  useOnlineMatchRealtime({
+    onlineMatchId,
+    playerId: profile.playerId,
+    activeScreen,
+    isPlaying,
+    isOnlineRealtimeMatch,
+    localPlayer,
+    activeScreenRef,
+    gameStateRef,
+    timeModeRef,
+    overrideResultRef,
+    moveCountsRef,
+    localPlayerRef,
+    isOpponentMutedRef,
+    resetMatchRef,
+    matchBroadcastRef,
+    opponentLastSeenLocalMsRef,
+    prevOpponentServerSeenRef,
+    setOnlineMatchRow,
+    setOnlineMatchId,
+    setFriendOpponentMeta,
+    setFriendsRoom,
+    setIsFriendsModalOpen,
+    setFriendsNotice,
+    setActiveScreen,
+    updateClockSide,
+    setMoveCounts,
+    setGameState,
+    setSelectedSquare,
+    setPendingPromotion,
+    setOverrideResult,
+    setDrawOffer,
+    setDrawCooldownUntilMove,
+    setDisconnectState,
+    onIncomingChat: handleIncomingChatBroadcast,
+  });
 
   const legalMoves = useMemo<LegalMove[]>(() => {
     if (!selectedSquare || !isPlaying || pendingPromotion) return [];
@@ -330,15 +373,96 @@ export default function App() {
     localPlayer,
   ]);
 
+  const commitMove = useCallback(
+    (move: LegalMove, promotionPiece: PromotionPieceType = 'q', fromRemote = false) => {
+      const current = gameStateRef.current;
+      if (current.result.status !== 'playing') return;
+
+      const movingColor = current.turn;
+      const nextState = applyMoveToState(current, move, promotionPiece);
+      const cfg = TIME_CONTROLS[timeModeRef.current];
+
+      if (movingColor === botColorRef.current) {
+        botJustCapturedRef.current = Boolean(move.captured);
+      }
+
+      if (cfg.initialMs !== null && cfg.incrementMs > 0 && nextState.result.status === 'playing') {
+        updateClockSide(movingColor, (prev) => (prev !== null ? prev + cfg.incrementMs : null));
+      }
+
+      setMoveHistoryUci((prev) => [...prev, moveToUci(move)]);
+      setMoveCounts((prev) => ({
+        ...prev,
+        [movingColor]: prev[movingColor] + 1,
+      }));
+      setGameState(nextState);
+      setSelectedSquare(null);
+      setPendingPromotion(null);
+
+      if (nextState.result.status !== 'playing') {
+        playChessSound('end');
+      } else if (nextState.inCheck) {
+        playChessSound('check');
+      } else if (move.isPromotion) {
+        playChessSound('promote');
+      } else if (move.captured) {
+        playChessSound('capture');
+      } else {
+        playChessSound('move');
+      }
+
+      // Sync move immediately to Supabase online_matches if this is a local move in an online game
+      if (!fromRemote && isOnlineRealtimeMatch && onlineMatchId) {
+        const nextResult: MatchResult = nextState.result;
+        void pushOnlineMatchMove({
+          matchId: onlineMatchId,
+          playerId: profile.playerId,
+          fen: gameStateToFen(nextState),
+          lastMove: { from: move.from, to: move.to },
+          turn: nextState.turn,
+          result: nextResult,
+        });
+      }
+    },
+    [isOnlineRealtimeMatch, onlineMatchId, profile.playerId, updateClockSide]
+  );
+
+  // Vs AI Web Worker, WNI periodic/closing chat, AI draw response & end-of-match UI cleanup
+  const {
+    isAiThinking,
+    wniBubbleText,
+    setWniBubbleText,
+    resultModalDelayed,
+    resetAiAndWniState,
+  } = useAiAndWniChat({
+    activeScreen,
+    gameMode,
+    botLevel,
+    botColor,
+    localPlayer,
+    isPlaying,
+    isSetupOpen,
+    isWniActive,
+    wniChatEnabled,
+    pendingPromotion,
+    gameState,
+    gameStateRef,
+    botJustCapturedRef,
+    effectiveResult,
+    moveHistoryUci,
+    drawOffer,
+    moveCounts,
+    commitMove,
+    setDrawOffer,
+    setDrawCooldownUntilMove,
+    setOverrideResult,
+    setResignConfirm,
+    setIsChatOpen,
+    setIsRankedExitConfirmOpen,
+  });
+
   const resetMatch = useCallback(
-    (nextConfig?: {
-      mode?: GameMode;
-      botLevel?: BotLevel;
-      humanColor?: Color;
-      timeMode?: TimeControlId;
-      easyAutoPromoteQueen?: boolean;
-      wniChatEnabled?: boolean;
-    }) => {
+    (nextConfig?: ResetMatchConfig) => {
       const targetMode = nextConfig?.mode ?? gameMode;
       const targetBot = nextConfig?.botLevel ?? botLevel;
       const targetHumanColor = nextConfig?.humanColor ?? humanColor;
@@ -359,8 +483,7 @@ export default function App() {
       setMoveHistoryUci([]);
       setSelectedSquare(null);
       setPendingPromotion(null);
-      setWhiteTimeMs(cfg.initialMs);
-      setBlackTimeMs(cfg.initialMs);
+      resetClocks(cfg.initialMs);
 
       setOverrideResult(null);
       setMoveCounts(createInitialMoveCounts());
@@ -368,19 +491,9 @@ export default function App() {
       setDrawOffer(null);
       setResignConfirm(null);
       setDisconnectState(createInitialDisconnectState());
-      setIsChatOpen(false);
-      setChatQuota({
-        w: { sentCount: 0, cooldownUntilMs: 0 },
-        b: { sentCount: 0, cooldownUntilMs: 0 },
-      });
-      setChatBubbles({ w: null, b: null });
-      setIsOpponentMuted(false);
+      resetQuickChat();
+      resetAiAndWniState();
 
-      setIsAiThinking(false);
-      setWniBubbleText(null);
-      setResultModalDelayed(false);
-      botJustCapturedRef.current = false;
-      closingSequenceTriggeredRef.current = false;
       nonRankedSettledRef.current = false;
 
       if (targetMode !== 'ranked') {
@@ -388,74 +501,21 @@ export default function App() {
         rankedSettledRef.current = false;
       }
     },
-    [gameMode, botLevel, humanColor, timeMode, easyAutoPromoteQueen, wniChatEnabled]
-  );
-
-  // Tahap 5 derived WIB clock, VIP/LEGEND status & equipped cosmetics
-  const effectiveNowMs = clockNowMs;
-  const todayWibDate = getWibDateKey(effectiveNowMs);
-  const vipActive = isVipActive(profile.membership, effectiveNowMs);
-  const legendActive = hasActiveLegendAccess(economy.rating, profile);
-  const effectiveActiveTitle = getEffectiveActiveTitle(economy.rating, profile);
-
-  const equippedBoard = useMemo(
-    () => getEffectiveEquippedBoard(inventory, vipActive, profile.membership.supporterOwned),
-    [inventory, vipActive, profile.membership.supporterOwned]
-  );
-  const equippedPiece = useMemo(() => getEffectiveEquippedPiece(inventory), [inventory]);
-  const equippedTheme = useMemo(
-    () => getEffectiveEquippedTheme(inventory, profile.membership.supporterOwned),
-    [inventory, profile.membership.supporterOwned]
-  );
-
-  const checkInStatus = useMemo(
-    () => getCheckInStatusForToday(checkIn, todayWibDate, vipActive),
-    [checkIn, todayWibDate, vipActive]
-  );
-
-  // Sync clock every 30s & detect VIP expiry
-  useEffect(() => {
-    const id = window.setInterval(() => setClockNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  useEffect(() => {
-    setProfile((prev) => {
-      const nextMembership = syncVipExpiryNotice(prev.membership, effectiveNowMs);
-      if (nextMembership === prev.membership) return prev;
-      return { ...prev, membership: nextMembership };
-    });
-  }, [effectiveNowMs]);
-
-  // Keep economy.title synced with active effective title
-  useEffect(() => {
-    if (economy.title === effectiveActiveTitle) return;
-    setEconomy((prev) => ({ ...prev, title: effectiveActiveTitle }));
-  }, [economy.title, effectiveActiveTitle]);
-
-  // Persist Tahap 5 state to localStorage
-  useEffect(() => {
-    savePersistedAppState({
-      version: 1,
-      economy,
-      profile,
-      inventory,
-      shopAds,
-      checkIn,
-      welcomeClaimed,
+    [
+      gameMode,
+      botLevel,
+      humanColor,
+      timeMode,
+      easyAutoPromoteQueen,
       wniChatEnabled,
-    });
-  }, [economy, profile, inventory, shopAds, checkIn, welcomeClaimed, wniChatEnabled]);
+      setWniChatEnabled,
+      resetClocks,
+      resetQuickChat,
+      resetAiAndWniState,
+    ]
+  );
 
-  // Startup: sync player profile to Supabase (when online) & check APK Auto-Update
-  useEffect(() => {
-    void syncPlayerToSupabase(initialSaved.profile, initialSaved.economy.rating);
-    void checkAppReleaseUpdate().then((update) => {
-      if (update) {
-        setAppUpdateInfo(update);
-      }
-    });
-  }, [initialSaved.profile, initialSaved.economy.rating]);
+  resetMatchRef.current = resetMatch;
 
   // Settle Online (Casual & Ranked) economy, rating & stats when match finishes + sync to Supabase
   useEffect(() => {
@@ -465,19 +525,7 @@ export default function App() {
 
     rankedSettledRef.current = true;
     const isRankedMode = gameMode === 'ranked';
-    let outcome: RankedOutcome = 'draw';
-    if (effectiveResult.status === 'cancelled') {
-      outcome = 'cancelled';
-    } else if (effectiveResult.status === 'draw') {
-      outcome = 'draw';
-    } else if (
-      effectiveResult.status === 'checkmate' ||
-      effectiveResult.status === 'timeout' ||
-      effectiveResult.status === 'resign' ||
-      effectiveResult.status === 'disconnect_forfeit'
-    ) {
-      outcome = effectiveResult.winner === localPlayer ? 'win' : 'loss';
-    }
+    const outcome = mapMatchResultToOutcome(effectiveResult, localPlayer);
 
     const settled = settleOnlineMatchEconomy(economy, gameMode, rankedSession.stake, outcome);
     const updatedProfile = recordMatchStats(profile, {
@@ -496,7 +544,17 @@ export default function App() {
     });
     setRankedSession((prev) => ({ ...prev, phase: 'idle' }));
     void syncPlayerToSupabase(updatedProfile, settled.economy.rating);
-  }, [gameMode, isPlaying, effectiveResult, localPlayer, rankedSession.stake, economy, profile]);
+  }, [
+    gameMode,
+    isPlaying,
+    effectiveResult,
+    localPlayer,
+    rankedSession.stake,
+    economy,
+    profile,
+    setEconomy,
+    setProfile,
+  ]);
 
   // Record Vs AI / Friends match stats (without touching rating, coins, or Ranked streak)
   useEffect(() => {
@@ -509,19 +567,7 @@ export default function App() {
     }
 
     nonRankedSettledRef.current = true;
-    let outcome: RankedOutcome = 'draw';
-    if (effectiveResult.status === 'cancelled') {
-      outcome = 'cancelled';
-    } else if (effectiveResult.status === 'draw') {
-      outcome = 'draw';
-    } else if (
-      effectiveResult.status === 'checkmate' ||
-      effectiveResult.status === 'timeout' ||
-      effectiveResult.status === 'resign' ||
-      effectiveResult.status === 'disconnect_forfeit'
-    ) {
-      outcome = effectiveResult.winner === localPlayer ? 'win' : 'loss';
-    }
+    const outcome = mapMatchResultToOutcome(effectiveResult, localPlayer);
 
     const updatedProfile = recordMatchStats(profile, {
       outcome,
@@ -532,39 +578,16 @@ export default function App() {
     if (gameMode === 'friends' && onlineMatchId) {
       void syncPlayerToSupabase(updatedProfile, economy.rating);
     }
-  }, [gameMode, isPlaying, effectiveResult, localPlayer, economy.rating, profile, onlineMatchId]);
-
-  // Automatically close chat/popups when match finishes & handle WNI 2s closing bubble
-  useEffect(() => {
-    if (isPlaying) {
-      closingSequenceTriggeredRef.current = false;
-      setResultModalDelayed(false);
-      return;
-    }
-
-    setIsChatOpen(false);
-    setDrawOffer(null);
-    setResignConfirm(null);
-    setIsRankedExitConfirmOpen(false);
-    setIsAiThinking(false);
-
-    if (
-      isWniActive &&
-      wniChatEnabled &&
-      !closingSequenceTriggeredRef.current
-    ) {
-      closingSequenceTriggeredRef.current = true;
-      setResultModalDelayed(true);
-      setWniBubbleText(pickWniClosingLine(effectiveResult, botColor));
-
-      const timerId = window.setTimeout(() => {
-        setWniBubbleText(null);
-        setResultModalDelayed(false);
-      }, 2000);
-
-      return () => window.clearTimeout(timerId);
-    }
-  }, [isPlaying, isWniActive, wniChatEnabled, effectiveResult, botColor]);
+  }, [
+    gameMode,
+    isPlaying,
+    effectiveResult,
+    localPlayer,
+    economy.rating,
+    profile,
+    onlineMatchId,
+    setProfile,
+  ]);
 
   // Friends Room Timers (5-minute empty expire + 30-second both-left deletion)
   useEffect(() => {
@@ -718,212 +741,6 @@ export default function App() {
     resetMatch,
   ]);
 
-  const commitMove = useCallback(
-    (move: LegalMove, promotionPiece: PromotionPieceType = 'q', fromRemote = false) => {
-      const current = gameStateRef.current;
-      if (current.result.status !== 'playing') return;
-
-      const movingColor = current.turn;
-      const nextState = applyMoveToState(current, move, promotionPiece);
-      const cfg = TIME_CONTROLS[timeModeRef.current];
-
-      if (movingColor === botColorRef.current) {
-        botJustCapturedRef.current = Boolean(move.captured);
-      }
-
-      if (cfg.initialMs !== null && cfg.incrementMs > 0 && nextState.result.status === 'playing') {
-        if (movingColor === 'w') {
-          setWhiteTimeMs((prev) => (prev !== null ? prev + cfg.incrementMs : null));
-        } else {
-          setBlackTimeMs((prev) => (prev !== null ? prev + cfg.incrementMs : null));
-        }
-      }
-
-      setMoveHistoryUci((prev) => [...prev, moveToUci(move)]);
-      setMoveCounts((prev) => ({
-        ...prev,
-        [movingColor]: prev[movingColor] + 1,
-      }));
-      setGameState(nextState);
-      setSelectedSquare(null);
-      setPendingPromotion(null);
-
-      if (nextState.result.status !== 'playing') {
-        playChessSound('end');
-      } else if (nextState.inCheck) {
-        playChessSound('check');
-      } else if (move.isPromotion) {
-        playChessSound('promote');
-      } else if (move.captured) {
-        playChessSound('capture');
-      } else {
-        playChessSound('move');
-      }
-
-      // Sync move immediately to Supabase online_matches if this is a local move in an online game
-      if (!fromRemote && isOnlineRealtimeMatch && onlineMatchId) {
-        const nextResult: MatchResult = nextState.result;
-        void pushOnlineMatchMove({
-          matchId: onlineMatchId,
-          fen: gameStateToFen(nextState),
-          lastMove: { from: move.from, to: move.to },
-          turn: nextState.turn,
-          result: nextResult,
-        });
-      }
-    },
-    [isOnlineRealtimeMatch, onlineMatchId]
-  );
-
-  // Trigger AI move in background Web Worker when in Vs AI mode
-  useEffect(() => {
-    if (
-      activeScreen !== 'game' ||
-      gameMode !== 'vs_ai' ||
-      !isPlaying ||
-      isSetupOpen ||
-      pendingPromotion ||
-      gameState.turn !== botColor
-    ) {
-      return;
-    }
-
-    const controller = new AbortController();
-    setIsAiThinking(true);
-
-    requestAiMove(
-      gameState,
-      {
-        level: botLevel,
-        moveHistoryUci,
-        maxThinkMs: botLevel === 'wni' ? 850 : botLevel === 'hard' ? 750 : 450,
-      },
-      controller.signal
-    ).then((choice) => {
-      if (controller.signal.aborted || !choice) return;
-      setIsAiThinking(false);
-      commitMove(choice.move, choice.promotion);
-    });
-
-    return () => {
-      controller.abort();
-      setIsAiThinking(false);
-    };
-  }, [activeScreen, gameMode, isPlaying, isSetupOpen, pendingPromotion, gameState, botColor, botLevel, moveHistoryUci, commitMove]);
-
-  // WNI periodic automated chat (every 15-20s, displayed for 2.5s)
-  useEffect(() => {
-    if (!isPlaying || !isWniActive || !wniChatEnabled) {
-      if (isPlaying) setWniBubbleText(null);
-      return;
-    }
-
-    let showTimerId: number | null = null;
-    let hideTimerId: number | null = null;
-    let cancelled = false;
-
-    const scheduleNext = () => {
-      if (cancelled) return;
-      const delayMs = 15_000 + Math.floor(Math.random() * 5_000);
-      showTimerId = window.setTimeout(() => {
-        if (cancelled) return;
-        const current = gameStateRef.current;
-        if (current.result.status !== 'playing') return;
-
-        const line = pickWniPlayingLine({
-          humanInCheck: current.inCheck === localPlayer,
-          botJustCaptured: botJustCapturedRef.current,
-        });
-        botJustCapturedRef.current = false;
-        setWniBubbleText(line);
-
-        hideTimerId = window.setTimeout(() => {
-          if (!cancelled) {
-            setWniBubbleText(null);
-            scheduleNext();
-          }
-        }, 2_500);
-      }, delayMs);
-    };
-
-    scheduleNext();
-
-    return () => {
-      cancelled = true;
-      if (showTimerId !== null) window.clearTimeout(showTimerId);
-      if (hideTimerId !== null) window.clearTimeout(hideTimerId);
-    };
-  }, [isPlaying, isWniActive, wniChatEnabled, localPlayer]);
-
-  // Active chess clock countdown (paused while on Home/menu/VS screen/search modal)
-  const isInBoardPlay =
-    activeScreen === 'game' &&
-    isPlaying &&
-    !isSetupOpen &&
-    rankedSession.phase !== 'vs_screen' &&
-    rankedSession.phase !== 'searching' &&
-    rankedSession.phase !== 'timeout_options';
-
-  useEffect(() => {
-    if (!isInBoardPlay || isUnlimited || pendingPromotion) return;
-
-    let lastTick = performance.now();
-    const timer = window.setInterval(() => {
-      const now = performance.now();
-      const elapsed = now - lastTick;
-      lastTick = now;
-
-      const currentTurn = gameStateRef.current.turn;
-      if (currentTurn === 'w') {
-        setWhiteTimeMs((prev) => {
-          if (prev === null) return null;
-          const next = Math.max(0, prev - elapsed);
-          if (next === 0) {
-            const nextState = resolveTimeoutResult(gameStateRef.current, 'w');
-            setGameState(nextState);
-            playChessSound('end');
-            if (isOnlineRealtimeMatch && onlineMatchId) {
-              void pushOnlineMatchFinish({
-                matchId: onlineMatchId,
-                winnerColor:
-                  nextState.result.status === 'timeout' ? nextState.result.winner : null,
-                endReason:
-                  nextState.result.status === 'timeout'
-                    ? 'timeout'
-                    : 'timeout_insufficient_material',
-              });
-            }
-          }
-          return next;
-        });
-      } else {
-        setBlackTimeMs((prev) => {
-          if (prev === null) return null;
-          const next = Math.max(0, prev - elapsed);
-          if (next === 0) {
-            const nextState = resolveTimeoutResult(gameStateRef.current, 'b');
-            setGameState(nextState);
-            playChessSound('end');
-            if (isOnlineRealtimeMatch && onlineMatchId) {
-              void pushOnlineMatchFinish({
-                matchId: onlineMatchId,
-                winnerColor:
-                  nextState.result.status === 'timeout' ? nextState.result.winner : null,
-                endReason:
-                  nextState.result.status === 'timeout'
-                    ? 'timeout'
-                    : 'timeout_insufficient_material',
-              });
-            }
-          }
-          return next;
-        });
-      }
-    }, 100);
-
-    return () => window.clearInterval(timer);
-  }, [isInBoardPlay, isUnlimited, pendingPromotion, gameState.turn, isOnlineRealtimeMatch, onlineMatchId]);
-
   // Promotion Phase 1: 0.5s pause
   useEffect(() => {
     if (!pendingPromotion || pendingPromotion.phase !== 'delay' || !isPlaying) return;
@@ -984,306 +801,6 @@ export default function App() {
     }
   }, [isPlaying, drawOffer, moveCounts]);
 
-  // AI responds to draw offers in Vs AI mode
-  useEffect(() => {
-    if (gameMode !== 'vs_ai' || !isPlaying || !drawOffer || drawOffer.from !== localPlayer) {
-      return;
-    }
-
-    const timerId = window.setTimeout(() => {
-      const current = gameStateRef.current;
-      if (current.result.status !== 'playing') return;
-
-      const accepted = shouldAiAcceptDraw({
-        state: current,
-        botColor,
-        level: botLevel,
-      });
-
-      setDrawOffer(null);
-      if (accepted) {
-        setOverrideResult(createAgreedDrawResult());
-        playChessSound('end');
-      } else {
-        setDrawCooldownUntilMove((prev) =>
-          applyDrawRejectionCooldown(localPlayer, moveCounts, prev)
-        );
-      }
-    }, 900);
-
-    return () => window.clearTimeout(timerId);
-  }, [gameMode, isPlaying, drawOffer, localPlayer, botColor, botLevel, moveCounts]);
-
-  // Real-Time Online Match Subscription (Casual, Ranked & Friend Room) + Broadcast Chat/Draw
-  useEffect(() => {
-    if (!onlineMatchId) {
-      matchBroadcastRef.current = null;
-      return;
-    }
-
-    const handleIncomingMatchRow = async (row: OnlineMatchRow) => {
-      setOnlineMatchRow(row);
-
-      // 1. Waiting Friend Room -> Guest joined & game turned active
-      if (
-        row.mode === 'friend' &&
-        row.status === 'active' &&
-        row.black_player_id &&
-        activeScreen === 'home'
-      ) {
-        const guestPlayer = await fetchPlayerById(row.black_player_id);
-        const guestName = guestPlayer?.username ?? 'Teman';
-        setFriendOpponentMeta({
-          name: guestName,
-          rating: guestPlayer?.rating ?? 1000,
-          legendPermanent: Boolean(guestPlayer?.legend_permanent),
-        });
-        setFriendsRoom((prev) =>
-          prev
-            ? {
-                ...prev,
-                timeMode: row.time_control,
-                guest: { name: guestName, present: true },
-                status: 'playing',
-                assignedLocalColor: 'w',
-                gameNumber: Math.max(1, prev.gameNumber + 1),
-              }
-            : null
-        );
-        opponentLastSeenLocalMsRef.current = Date.now();
-        prevOpponentServerSeenRef.current = row.black_last_seen;
-        setIsFriendsModalOpen(false);
-        setFriendsNotice(null);
-        setActiveScreen('game');
-        resetMatch({
-          mode: 'friends',
-          humanColor: 'w',
-          timeMode: row.time_control,
-        });
-        return;
-      }
-
-      // 2. Host cancelled waiting friend room
-      if (row.mode === 'friend' && row.status === 'cancelled' && activeScreen === 'home') {
-        setFriendsRoom(null);
-        setOnlineMatchId(null);
-        setOnlineMatchRow(null);
-        return;
-      }
-
-      // 3. Friend Rematch triggered (status active & START_FEN after previous game ended)
-      if (
-        row.mode === 'friend' &&
-        row.status === 'active' &&
-        row.fen === START_FEN &&
-        gameStateRef.current.result.status !== 'playing'
-      ) {
-        const newLocalColor: Color =
-          row.white_player_id === profile.playerId ? 'w' : 'b';
-        opponentLastSeenLocalMsRef.current = Date.now();
-        prevOpponentServerSeenRef.current =
-          newLocalColor === 'w' ? row.black_last_seen : row.white_last_seen;
-        setFriendsRoom((prev) =>
-          prev
-            ? {
-                ...prev,
-                status: 'playing',
-                assignedLocalColor: newLocalColor,
-                gameNumber: prev.gameNumber + 1,
-              }
-            : null
-        );
-        resetMatch({
-          mode: 'friends',
-          humanColor: newLocalColor,
-          timeMode: row.time_control,
-        });
-        return;
-      }
-
-      // 4. Refresh opponent heartbeat timestamp when opponent seen timestamp changes
-      const myColorInRow: Color =
-        row.white_player_id === profile.playerId ? 'w' : 'b';
-      const oppLastSeen =
-        myColorInRow === 'w' ? row.black_last_seen : row.white_last_seen;
-      if (oppLastSeen && oppLastSeen !== prevOpponentServerSeenRef.current) {
-        prevOpponentServerSeenRef.current = oppLastSeen;
-        opponentLastSeenLocalMsRef.current = Date.now();
-      }
-
-      // 5. Sync Board FEN if remote move arrived
-      const localFen = gameStateToFen(gameStateRef.current);
-      if (row.fen && row.fen !== localFen) {
-        opponentLastSeenLocalMsRef.current = Date.now();
-        const reconstructed = fenToGameState(
-          row.fen,
-          row.last_move ?? null,
-          gameStateRef.current.positionCounts
-        );
-        const cfg = TIME_CONTROLS[row.time_control ?? timeModeRef.current];
-        const oppColor = opponentOf(myColorInRow);
-        if (cfg.initialMs !== null && cfg.incrementMs > 0 && reconstructed.result.status === 'playing') {
-          if (oppColor === 'w') {
-            setWhiteTimeMs((prev) => (prev !== null ? prev + cfg.incrementMs : null));
-          } else {
-            setBlackTimeMs((prev) => (prev !== null ? prev + cfg.incrementMs : null));
-          }
-        }
-        setMoveCounts((prev) => ({
-          ...prev,
-          [oppColor]: prev[oppColor] + 1,
-        }));
-        setGameState(reconstructed);
-        setSelectedSquare(null);
-        setPendingPromotion(null);
-
-        if (reconstructed.result.status !== 'playing') {
-          playChessSound('end');
-        } else if (reconstructed.inCheck) {
-          playChessSound('check');
-        } else {
-          playChessSound('move');
-        }
-      }
-
-      // 6. Sync Remote Match Finish (resign, disconnect_forfeit, draw_agreement, timeout)
-      if (row.status === 'finished' && overrideResult === null) {
-        const gsStatus = gameStateRef.current.result.status;
-        if (gsStatus === 'playing') {
-          if (row.end_reason === 'resign' && row.winner_color) {
-            setOverrideResult(createResignResult(opponentOf(row.winner_color)));
-            playChessSound('end');
-          } else if (row.end_reason === 'disconnect_forfeit' && row.winner_color) {
-            setOverrideResult({
-              status: 'disconnect_forfeit',
-              winner: row.winner_color,
-              disconnectedSide: opponentOf(row.winner_color),
-            });
-            playChessSound('end');
-          } else if (row.end_reason === 'draw_agreement') {
-            setOverrideResult(createAgreedDrawResult());
-            playChessSound('end');
-          } else if (row.end_reason === 'timeout' && row.winner_color) {
-            setOverrideResult({
-              status: 'timeout',
-              winner: row.winner_color,
-            });
-            playChessSound('end');
-          } else if (row.end_reason === 'timeout_insufficient_material') {
-            setOverrideResult({
-              status: 'draw',
-              reason: 'timeout_insufficient_material',
-            });
-            playChessSound('end');
-          }
-        }
-      }
-    };
-
-    const { sendBroadcast, unsubscribe } = subscribeOnlineMatch({
-      matchId: onlineMatchId,
-      onRowUpdate: (row) => {
-        void handleIncomingMatchRow(row);
-      },
-      onBroadcastEvent: (event) => {
-        if (event.type === 'chat') {
-          if (event.sender !== localPlayer && !isOpponentMuted) {
-            const now = Date.now();
-            setChatBubbles((prev) => ({
-              ...prev,
-              [event.sender]: { id: now + Math.random(), sender: event.sender, text: event.text },
-            }));
-          }
-        } else if (event.type === 'draw_offer') {
-          if (event.from !== localPlayer) {
-            setDrawOffer({
-              from: event.from,
-              remainingSec: DRAW_OFFER_TIMEOUT_SEC,
-            });
-          }
-        } else if (event.type === 'draw_accept') {
-          setDrawOffer(null);
-          setOverrideResult(createAgreedDrawResult());
-          playChessSound('end');
-        } else if (event.type === 'draw_reject') {
-          setDrawOffer(null);
-          setDrawCooldownUntilMove((prev) =>
-            applyDrawRejectionCooldown(localPlayer, moveCounts, prev)
-          );
-        }
-      },
-    });
-
-    matchBroadcastRef.current = sendBroadcast;
-
-    return () => {
-      matchBroadcastRef.current = null;
-      unsubscribe();
-    };
-  }, [
-    onlineMatchId,
-    activeScreen,
-    profile.playerId,
-    resetMatch,
-    localPlayer,
-    isOpponentMuted,
-    moveCounts,
-    overrideResult,
-  ]);
-
-  // Online 8-Second Heartbeat & 30-Second Opponent Disconnect Detector
-  useEffect(() => {
-    if (
-      activeScreen !== 'game' ||
-      !isPlaying ||
-      !isOnlineRealtimeMatch ||
-      !onlineMatchId
-    ) {
-      return;
-    }
-
-    opponentLastSeenLocalMsRef.current = Date.now();
-    void sendOnlineMatchHeartbeat({ matchId: onlineMatchId, color: localPlayer });
-
-    const heartbeatTimer = window.setInterval(() => {
-      void sendOnlineMatchHeartbeat({ matchId: onlineMatchId, color: localPlayer });
-    }, 8000);
-
-    const disconnectCheckTimer = window.setInterval(() => {
-      const silentMs = Date.now() - opponentLastSeenLocalMsRef.current;
-      const oppColor = opponentOf(localPlayer);
-
-      if (silentMs >= 30_000) {
-        setOverrideResult({
-          status: 'disconnect_forfeit',
-          winner: localPlayer,
-          disconnectedSide: oppColor,
-        });
-        playChessSound('end');
-        void pushOnlineMatchFinish({
-          matchId: onlineMatchId,
-          winnerColor: localPlayer,
-          endReason: 'disconnect_forfeit',
-        });
-        return;
-      }
-
-      setDisconnectState((prev) => ({
-        ...prev,
-        [oppColor]: {
-          connected: silentMs < 10_000,
-          remainingMs: Math.max(0, 30_000 - silentMs),
-          hasActiveTimer: silentMs >= 10_000,
-        },
-      }));
-    }, 1000);
-
-    return () => {
-      window.clearInterval(heartbeatTimer);
-      window.clearInterval(disconnectCheckTimer);
-    };
-  }, [activeScreen, isPlaying, isOnlineRealtimeMatch, onlineMatchId, localPlayer]);
-
   // Disconnect 30-second timer (Local 1v1 fallback tracking)
   const hasDisconnectTracking =
     gameMode === 'local_1v1' &&
@@ -1323,28 +840,6 @@ export default function App() {
 
     return () => window.clearInterval(timer);
   }, [isPlaying, hasDisconnectTracking]);
-
-  // Quick Chat 5s cooldown & 2.5s bubbles
-  const anyChatCoolingDown =
-    chatQuota.w.cooldownUntilMs > chatNowMs || chatQuota.b.cooldownUntilMs > chatNowMs;
-
-  useEffect(() => {
-    if (!anyChatCoolingDown) return;
-    const id = window.setInterval(() => setChatNowMs(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [anyChatCoolingDown]);
-
-  useEffect(() => {
-    if (!chatBubbles.w) return;
-    const id = window.setTimeout(() => setChatBubbles((prev) => ({ ...prev, w: null })), CHAT_BUBBLE_DURATION_MS);
-    return () => window.clearTimeout(id);
-  }, [chatBubbles.w?.id]);
-
-  useEffect(() => {
-    if (!chatBubbles.b) return;
-    const id = window.setTimeout(() => setChatBubbles((prev) => ({ ...prev, b: null })), CHAT_BUBBLE_DURATION_MS);
-    return () => window.clearTimeout(id);
-  }, [chatBubbles.b?.id]);
 
   const handleSquareClick = useCallback(
     (row: number, col: number) => {
@@ -1416,7 +911,7 @@ export default function App() {
     [isPlaying, pendingPromotion, commitMove]
   );
 
-  // Match Actions (Menyerah, Tawar Remis, Quick Chat)
+  // Match Actions (Menyerah, Tawar Remis)
   const handleOfferDraw = useCallback(() => {
     if (
       !canOfferDraw(
@@ -1447,11 +942,12 @@ export default function App() {
       matchBroadcastRef.current?.({ type: 'draw_accept', by: localPlayer });
       void pushOnlineMatchFinish({
         matchId: onlineMatchId,
+        playerId: profile.playerId,
         winnerColor: null,
         endReason: 'draw_agreement',
       });
     }
-  }, [isPlaying, drawOffer, isOnlineRealtimeMatch, onlineMatchId, localPlayer]);
+  }, [isPlaying, drawOffer, isOnlineRealtimeMatch, onlineMatchId, localPlayer, profile.playerId]);
 
   const handleRejectDraw = useCallback(() => {
     if (!isPlaying || !drawOffer) return;
@@ -1474,47 +970,12 @@ export default function App() {
     if (isOnlineRealtimeMatch && onlineMatchId) {
       void pushOnlineMatchFinish({
         matchId: onlineMatchId,
+        playerId: profile.playerId,
         winnerColor: opponentOf(resignConfirm.side),
         endReason: 'resign',
       });
     }
-  }, [isPlaying, resignConfirm, isOnlineRealtimeMatch, onlineMatchId]);
-
-  const sendQuickChat = useCallback(
-    (sender: Color, text: string) => {
-      if (!isPlaying) return;
-      const now = Date.now();
-      const quota = chatQuota[sender];
-      if (quota.sentCount >= CHAT_MAX_PER_MATCH || now < quota.cooldownUntilMs) {
-        return;
-      }
-
-      setChatNowMs(now);
-      setChatQuota((prev) => ({
-        ...prev,
-        [sender]: {
-          sentCount: prev[sender].sentCount + 1,
-          cooldownUntilMs: now + CHAT_COOLDOWN_MS,
-        },
-      }));
-
-      if (!(sender === botColor && isOpponentMuted)) {
-        setChatBubbles((prev) => ({
-          ...prev,
-          [sender]: { id: now + Math.random(), sender, text },
-        }));
-      }
-
-      if (isOnlineRealtimeMatch && sender === localPlayer) {
-        matchBroadcastRef.current?.({ type: 'chat', sender, text });
-      }
-
-      if (sender === localPlayer) {
-        setIsChatOpen(false);
-      }
-    },
-    [isPlaying, chatQuota, botColor, localPlayer, isOpponentMuted, isOnlineRealtimeMatch]
-  );
+  }, [isPlaying, resignConfirm, isOnlineRealtimeMatch, onlineMatchId, profile.playerId]);
 
   // Friends Lobby Handlers (Real-Time Supabase online_matches)
   const handleCreateFriendsRoom = useCallback(
@@ -1627,7 +1088,7 @@ export default function App() {
 
   const handleFriendsRematch = useCallback(async () => {
     if (!onlineMatchRow || !friendsRoom) return;
-    const rematched = await rematchFriendOnlineRoom(onlineMatchRow);
+    const rematched = await rematchFriendOnlineRoom(onlineMatchRow, profile.playerId);
     if (!rematched) return;
 
     const newLocalColor: Color =
@@ -1734,7 +1195,7 @@ export default function App() {
         );
       }
     },
-    [economy, rankedSession.stake, rankedSession.timeMode, profile]
+    [economy, rankedSession.stake, rankedSession.timeMode, profile, setEconomy]
   );
 
   const handleCancelOnlineSearch = useCallback(() => {
@@ -1746,10 +1207,9 @@ export default function App() {
     );
     setIsMatchmakingOpen(false);
     setIsOnlineModeSelectOpen(true);
-  }, [profile.playerId]);
+  }, [profile.playerId, setEconomy]);
 
   const handleRequestBackToMenu = useCallback(() => {
-    // 1. Online matchmaking running -> cancel search, delete queue row & release 100% locked stake (if Ranked)
     if (
       rankedSession.phase === 'searching' ||
       rankedSession.phase === 'timeout_options' ||
@@ -1763,24 +1223,22 @@ export default function App() {
       );
       setIsMatchmakingOpen(false);
       setIsOnlineModeSelectOpen(false);
-      setDismissedSafetyNetThisVisit(false);
-      setDismissedCheckInThisVisit(false);
+      resetHomeVisitNotices();
       setActiveScreen('home');
       return;
     }
 
-    // 2. Active Online in-game (Ranked or Casual) -> require short confirmation
     if ((gameMode === 'ranked' || gameMode === 'casual') && isPlaying) {
       setIsRankedExitConfirmOpen(true);
       return;
     }
 
-    // 3. Friends Lobby, Vs AI, Local 1v1, or finished match result -> clean up session/room & return to Home
     if (onlineMatchId && friendsRoom?.status === 'waiting' && friendsRoom.localRole === 'host') {
       void cancelFriendOnlineRoom(onlineMatchId);
     } else if (isOnlineRealtimeMatch && onlineMatchId && isPlaying) {
       void pushOnlineMatchFinish({
         matchId: onlineMatchId,
+        playerId: profile.playerId,
         winnerColor: opponentOf(localPlayer),
         endReason: 'resign',
       });
@@ -1802,8 +1260,7 @@ export default function App() {
       createIdleRankedSession(prev.stake, prev.timeMode, prev.onlineMode)
     );
     resetMatch({ mode: 'vs_ai', humanColor: 'w' });
-    setDismissedSafetyNetThisVisit(false);
-    setDismissedCheckInThisVisit(false);
+    resetHomeVisitNotices();
     setActiveScreen('home');
   }, [
     rankedSession.phase,
@@ -1816,6 +1273,8 @@ export default function App() {
     isOnlineRealtimeMatch,
     localPlayer,
     resetMatch,
+    setEconomy,
+    resetHomeVisitNotices,
   ]);
 
   const handleConfirmRankedExitToMenu = useCallback(() => {
@@ -1826,6 +1285,7 @@ export default function App() {
     if (onlineMatchId) {
       void pushOnlineMatchFinish({
         matchId: onlineMatchId,
+        playerId: profile.playerId,
         winnerColor: opponentOf(localPlayer),
         endReason: 'resign',
       });
@@ -1853,8 +1313,7 @@ export default function App() {
     setIsSetupOpen(false);
     playChessSound('end');
     resetMatch({ mode: 'vs_ai', humanColor: 'w' });
-    setDismissedSafetyNetThisVisit(false);
-    setDismissedCheckInThisVisit(false);
+    resetHomeVisitNotices();
     setActiveScreen('home');
   }, [
     gameMode,
@@ -1865,136 +1324,13 @@ export default function App() {
     rankedSession.stake,
     profile,
     resetMatch,
+    setEconomy,
+    setProfile,
+    resetHomeVisitNotices,
   ]);
 
-  // Leaderboard Loader
-  const handleLoadLeaderboard = useCallback(async () => {
-    setLeaderboardLoading(true);
-    setLeaderboardError(null);
-    await syncPlayerToSupabase(profile, economy.rating);
-    const res = await fetchLeaderboardData(profile.playerId);
-    setLeaderboardLoading(false);
-    if (!res.ok) {
-      setLeaderboardError(res.error ?? 'Gagal memuat Leaderboard.');
-      return;
-    }
-    setLeaderboardTopPlayers(res.topPlayers);
-    setLeaderboardSelfEntry(res.currentPlayerEntry);
-    setLeaderboardSelfRank(res.currentPlayerRank);
-  }, [profile, economy.rating]);
-
-  const handleOpenLeaderboard = useCallback(() => {
-    setIsLeaderboardOpen(true);
-    void handleLoadLeaderboard();
-  }, [handleLoadLeaderboard]);
-
-  // Tahap 5 Shop, Inventory, Profile & Popup Queue Handlers
-  const handleBuyCosmetic = useCallback(
-    (slot: CosmeticSlot, itemId: string) => {
-      const res = buyCosmeticItem({
-        inventory,
-        balance: economy.balance,
-        slot,
-        itemId,
-        hasLegendAccess: legendActive,
-        vipActive,
-        supporterOwned: profile.membership.supporterOwned,
-      });
-      if (!res.ok) return;
-      setInventory(res.inventory);
-      setEconomy((prev) => ({ ...prev, balance: res.balance }));
-    },
-    [inventory, economy.balance, legendActive, vipActive, profile.membership.supporterOwned]
-  );
-
-  const handleEquipCosmetic = useCallback(
-    (slot: CosmeticSlot, itemId: string) => {
-      setInventory((prev) =>
-        equipCosmeticItem({
-          inventory: prev,
-          slot,
-          itemId,
-          vipActive,
-          supporterOwned: profile.membership.supporterOwned,
-        })
-      );
-    },
-    [vipActive, profile.membership.supporterOwned]
-  );
-
-  const handleActivateOrExtendVip = useCallback(() => {
-    const nextExpiry = computeVipExtensionExpiry(
-      profile.membership.vipExpiresAtMs,
-      effectiveNowMs
-    );
-    setEconomy((prev) => ({ ...prev, balance: prev.balance + VIP_BONUS_COINS }));
-    setProfile((prev) => ({
-      ...prev,
-      membership: {
-        ...prev.membership,
-        vipExpiresAtMs: nextExpiry,
-        vipExpiredPendingNotice: false,
-      },
-    }));
-  }, [profile.membership.vipExpiresAtMs, effectiveNowMs]);
-
-  const handleBuySupporter = useCallback(() => {
-    if (profile.membership.supporterOwned) return;
-    setEconomy((prev) => ({ ...prev, balance: prev.balance + SUPPORTER_BONUS_COINS }));
-    setProfile((prev) => ({
-      ...prev,
-      membership: {
-        ...prev.membership,
-        supporterOwned: true,
-      },
-    }));
-  }, [profile.membership.supporterOwned]);
-
-  const handleCompleteAdWatch = useCallback(() => {
-    if (!adWatchPurpose) return;
-    if (adWatchPurpose === 'safety_net') {
-      setEconomy((prev) => ({
-        ...prev,
-        balance: prev.balance + SAFETY_NET_REWARD_COINS,
-      }));
-    } else {
-      const claimed = claimShopAdReward(shopAds, todayWibDate);
-      setShopAds(claimed.ads);
-      if (claimed.rewardCoins > 0) {
-        setEconomy((prev) => ({ ...prev, balance: prev.balance + claimed.rewardCoins }));
-      }
-    }
-    setAdWatchPurpose(null);
-  }, [adWatchPurpose, shopAds, todayWibDate]);
-
-  const handleClaimWelcome = useCallback(() => {
-    setWelcomeClaimed(true);
-    setEconomy((prev) => ({
-      ...prev,
-      balance: prev.balance < WELCOME_BONUS_COINS ? prev.balance + WELCOME_BONUS_COINS : prev.balance,
-    }));
-  }, []);
-
-  const handleClaimDailyCheckIn = useCallback(() => {
-    if (!checkInStatus.canClaimToday) return;
-    setEconomy((prev) => ({
-      ...prev,
-      balance: prev.balance + checkInStatus.rewardCoins,
-    }));
-    setCheckIn({
-      lastClaimedWibDate: todayWibDate,
-      lastClaimedDay: checkInStatus.nextDayIndex,
-    });
-    setProfile((prev) => ({
-      ...prev,
-      stats: {
-        ...prev.stats,
-        totalCheckIns: prev.stats.totalCheckIns + 1,
-      },
-    }));
-    setDismissedCheckInThisVisit(false);
-  }, [checkInStatus, todayWibDate]);
-
+  // Derived panel, display & modal states
+  const effectiveActiveTitle = getEffectiveActiveTitle(economy.rating, profile);
   const isBoardLocked =
     !isPlaying ||
     pendingPromotion !== null ||
@@ -2016,11 +1352,7 @@ export default function App() {
     isPlaying
   );
 
-  const localQuota = chatQuota[localPlayer];
-  const chatCooldownSec = Math.max(0, Math.ceil((localQuota.cooldownUntilMs - chatNowMs) / 1000));
-  const chatRemainingQuota = Math.max(0, CHAT_MAX_PER_MATCH - localQuota.sentCount);
   const bothDisconnected = disconnectState.bothDisconnectedRemainingMs !== null;
-
   const botProfile = BOT_PROFILES[botLevel];
   const timeLabel = TIME_CONTROLS[timeMode].label;
 
@@ -2032,47 +1364,42 @@ export default function App() {
   const topIsBot = gameMode === 'vs_ai' && botColor === topColor;
   const bottomIsBot = gameMode === 'vs_ai' && botColor === bottomColor;
 
-  const localNameDisplay = resolvePlayerNameDisplay({
-    rating: economy.rating,
-    profile,
-    nowMs: effectiveNowMs,
-  });
+  const localNameDisplay = useMemo(
+    () =>
+      resolvePlayerNameDisplay({
+        rating: economy.rating,
+        profile,
+        nowMs: effectiveNowMs,
+      }),
+    [economy.rating, profile, effectiveNowMs]
+  );
 
-  const rankedOpponentDisplay = rankedSession.opponent
-    ? resolveOpponentLegendDisplay({
-        opponentRating: rankedSession.opponent.rating,
-        disableOpponentRgb: profile.displaySettings.disableOpponentRgb,
-      })
-    : undefined;
+  const rankedOpponentDisplay = useMemo(
+    () =>
+      rankedSession.opponent
+        ? resolveOpponentLegendDisplay({
+            opponentRating: rankedSession.opponent.rating,
+            disableOpponentRgb: profile.displaySettings.disableOpponentRgb,
+          })
+        : undefined,
+    [rankedSession.opponent, profile.displaySettings.disableOpponentRgb]
+  );
 
   const friendDisplayName = friendOpponentMeta?.name ?? 'Teman';
 
-  const buildPanelDisplay = (side: Color) => {
-    const sideName = side === 'w' ? 'Putih' : 'Hitam';
-    if (gameMode === 'local_1v1') {
-      return { label: sideName, labelNode: undefined };
-    }
-    if (gameMode === 'vs_ai') {
-      if (side === botColor) {
-        return {
-          label: `${botProfile.nickname} ${botProfile.emoji}`,
-          labelNode: undefined,
-        };
+  const buildPanelDisplay = useCallback(
+    (side: Color) => {
+      const sideName = side === 'w' ? 'Putih' : 'Hitam';
+      if (gameMode === 'local_1v1') {
+        return { label: sideName, labelNode: undefined };
       }
-      return {
-        label: `${profile.playerName} (${sideName})`,
-        labelNode: (
-          <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-            <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
-            <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-              ({sideName})
-            </span>
-          </span>
-        ),
-      };
-    }
-    if (gameMode === 'friends') {
-      if (side === localPlayer) {
+      if (gameMode === 'vs_ai') {
+        if (side === botColor) {
+          return {
+            label: `${botProfile.nickname} ${botProfile.emoji}`,
+            labelNode: undefined,
+          };
+        }
         return {
           label: `${profile.playerName} (${sideName})`,
           labelNode: (
@@ -2085,43 +1412,76 @@ export default function App() {
           ),
         };
       }
-      return {
-        label: `${friendDisplayName} (${sideName})`,
-        labelNode: undefined,
-      };
-    }
-    // Online Casual & Ranked
-    if (side === localPlayer) {
-      return {
-        label: `${profile.playerName} (${economy.rating})`,
-        labelNode: (
-          <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-            <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
-            <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-              ({economy.rating})
+      if (gameMode === 'friends') {
+        if (side === localPlayer) {
+          return {
+            label: `${profile.playerName} (${sideName})`,
+            labelNode: (
+              <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
+                <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
+                  ({sideName})
+                </span>
+              </span>
+            ),
+          };
+        }
+        return {
+          label: `${friendDisplayName} (${sideName})`,
+          labelNode: undefined,
+        };
+      }
+      if (side === localPlayer) {
+        return {
+          label: `${profile.playerName} (${economy.rating})`,
+          labelNode: (
+            <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+              <StyledPlayerName name={profile.playerName} display={localNameDisplay} />
+              <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
+                ({economy.rating})
+              </span>
             </span>
-          </span>
-        ),
-      };
-    }
-    const oppName = rankedSession.opponent?.name ?? 'Lawan';
-    const oppRating = rankedSession.opponent?.rating ?? economy.rating;
-    return {
-      label: `${oppName} (${oppRating})`,
-      labelNode:
-        rankedSession.opponent && rankedOpponentDisplay ? (
-          <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-            <StyledPlayerName name={oppName} display={rankedOpponentDisplay} />
-            <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
-              ({oppRating})
+          ),
+        };
+      }
+      const oppName = rankedSession.opponent?.name ?? 'Lawan';
+      const oppRating = rankedSession.opponent?.rating ?? economy.rating;
+      return {
+        label: `${oppName} (${oppRating})`,
+        labelNode:
+          rankedSession.opponent && rankedOpponentDisplay ? (
+            <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+              <StyledPlayerName name={oppName} display={rankedOpponentDisplay} />
+              <span className="text-[11px] text-[#9AA4B2] font-clock shrink-0">
+                ({oppRating})
+              </span>
             </span>
-          </span>
-        ) : undefined,
-    };
-  };
+          ) : undefined,
+      };
+    },
+    [
+      gameMode,
+      botColor,
+      botProfile.nickname,
+      botProfile.emoji,
+      profile.playerName,
+      localNameDisplay,
+      localPlayer,
+      friendDisplayName,
+      economy.rating,
+      rankedSession.opponent,
+      rankedOpponentDisplay,
+    ]
+  );
 
-  const topPanelDisplay = buildPanelDisplay(topColor);
-  const bottomPanelDisplay = buildPanelDisplay(bottomColor);
+  const topPanelDisplay = useMemo(
+    () => buildPanelDisplay(topColor),
+    [buildPanelDisplay, topColor]
+  );
+  const bottomPanelDisplay = useMemo(
+    () => buildPanelDisplay(bottomColor),
+    [buildPanelDisplay, bottomColor]
+  );
 
   const nextFriendsColor = friendsRoom ? getNextRematchLocalColor(friendsRoom) : undefined;
   const headerStripLabel =
@@ -2134,27 +1494,6 @@ export default function App() {
       : gameMode === 'ranked'
       ? `Ranked • ${rankedSession.stake} 🪙 • ${timeLabel}`
       : `Lokal 1v1 • ${timeLabel}`;
-
-  // Home Sequential Popup Queue (1 -> 2 -> 3 -> 4)
-  const homePopupQueue = useMemo(
-    () =>
-      buildHomePopupQueue({
-        availableBalance: economy.balance,
-        vipExpiredPendingNotice: profile.membership.vipExpiredPendingNotice,
-        welcomeClaimed,
-        canClaimCheckInToday: checkInStatus.canClaimToday,
-        dismissedSafetyNetThisVisit,
-        dismissedCheckInThisVisit,
-      }),
-    [
-      economy.balance,
-      profile.membership.vipExpiredPendingNotice,
-      welcomeClaimed,
-      checkInStatus.canClaimToday,
-      dismissedSafetyNetThisVisit,
-      dismissedCheckInThisVisit,
-    ]
-  );
 
   const isAnySubModalOpen =
     isSetupOpen ||
@@ -2204,16 +1543,49 @@ export default function App() {
           onWatchSafetyNetAd={() => setAdWatchPurpose('safety_net')}
         />
       ) : (
-        <main className="w-full max-w-[480px] h-[100dvh] max-h-[900px] flex flex-col justify-between overflow-hidden">
-        {/* Top Mode + Time Control Bar */}
-        <TimeControlBar
+        <GameArenaView
           gameMode={gameMode}
-          selectedMode={timeMode}
-          timeLocked={
-            (isOnlineMode && (isPlaying || economy.lockedAmount > 0)) ||
-            (gameMode === 'friends' && isPlaying)
-          }
-          restartDisabled={isOnlineMode && isPlaying}
+          botLevel={botLevel}
+          timeMode={timeMode}
+          headerStripLabel={headerStripLabel}
+          isPlaying={isPlaying}
+          isOnlineMode={isOnlineMode}
+          isWniActive={isWniActive}
+          wniChatEnabled={wniChatEnabled}
+          easyAutoPromoteQueen={easyAutoPromoteQueen}
+          economy={economy}
+          friendsRoom={friendsRoom}
+          disconnectState={disconnectState}
+          bothDisconnected={bothDisconnected}
+          topColor={topColor}
+          bottomColor={bottomColor}
+          topPanelDisplay={topPanelDisplay}
+          bottomPanelDisplay={bottomPanelDisplay}
+          topIsBot={topIsBot}
+          bottomIsBot={bottomIsBot}
+          localPlayer={localPlayer}
+          equippedPiece={equippedPiece}
+          equippedBoard={equippedBoard}
+          gameState={gameState}
+          selectedSquare={selectedSquare}
+          legalMoves={legalMoves}
+          pendingPromotion={pendingPromotion}
+          isBoardLocked={isBoardLocked}
+          isBoardFlipped={isBoardFlipped}
+          isPromotionPaused={isPromotionPaused}
+          isAiThinking={isAiThinking}
+          isUnlimited={isUnlimited}
+          subscribeClockTime={subscribeClockTime}
+          getClockTimeMs={getClockTimeMs}
+          chatBubbles={chatBubbles}
+          wniBubbleText={wniBubbleText}
+          isOpponentMuted={isOpponentMuted}
+          canOffer={canOffer}
+          drawCooldownRemaining={drawCooldownRemaining}
+          drawOffer={drawOffer}
+          chatRemainingQuota={chatRemainingQuota}
+          chatCooldownSec={chatCooldownSec}
+          isChatOpen={isChatOpen}
           onSelectTimeMode={(nextTime) => {
             if (isOnlineMode && nextTime === 'unlimited') return;
             resetMatch({ timeMode: nextTime });
@@ -2236,212 +1608,79 @@ export default function App() {
             }
           }}
           onBackToMenu={handleRequestBackToMenu}
+          onToggleWniChat={() => {
+            setWniChatEnabled((prev) => {
+              if (prev) setWniBubbleText(null);
+              return !prev;
+            });
+          }}
+          onToggleEasyAutoPromote={() => setEasyAutoPromoteQueen((prev) => !prev)}
+          onToggleOpponentMute={handleToggleOpponentMute}
+          onSquareClick={handleSquareClick}
+          onPromotionSelect={handlePromotionSelect}
+          onOfferDraw={handleOfferDraw}
+          onOpenResign={() => setResignConfirm({ side: localPlayer })}
+          onToggleChat={() => setIsChatOpen((prev) => !prev)}
         />
-
-        {/* Core Chess Arena */}
-        <section className="flex-1 flex flex-col justify-center gap-1 sm:gap-1.5 min-h-0">
-          {/* 1-Line Portrait Header Strip Above Board */}
-          <div className="px-3 flex items-center justify-between gap-2 text-[11px] text-[#A6B0BD]">
-            <span className="truncate whitespace-nowrap font-medium">
-              {headerStripLabel}
-            </span>
-
-            {isWniActive && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={wniChatEnabled}
-                onClick={() => {
-                  setWniChatEnabled((prev) => {
-                    if (prev) setWniBubbleText(null);
-                    return !prev;
-                  });
-                }}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
-                  wniChatEnabled
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                    : 'bg-[#1A1E24] border-white/10 text-[#8D96A3]'
-                }`}
-              >
-                Chat WNI: {wniChatEnabled ? 'ON' : 'OFF'}
-              </button>
-            )}
-
-            {gameMode === 'vs_ai' && botLevel === 'easy' && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={easyAutoPromoteQueen}
-                onClick={() => setEasyAutoPromoteQueen((prev) => !prev)}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
-                  easyAutoPromoteQueen
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                    : 'bg-[#1A1E24] border-white/10 text-[#8D96A3]'
-                }`}
-              >
-                Auto-Menteri: {easyAutoPromoteQueen ? 'ON' : 'OFF'}
-              </button>
-            )}
-
-            {isOnlineMode && (
-              <span
-                className={`font-clock text-[11px] whitespace-nowrap shrink-0 ${
-                  gameMode === 'casual' ? 'text-emerald-300' : 'text-amber-300'
-                }`}
-              >
-                {gameMode === 'ranked' && economy.lockedAmount > 0
-                  ? `🔒 ${economy.lockedAmount} · `
-                  : ''}
-                Rating {economy.rating}
-              </span>
-            )}
-
-            {gameMode === 'friends' && friendsRoom && (
-              <span className="font-clock text-[11px] text-emerald-300 whitespace-nowrap shrink-0">
-                Room {friendsRoom.code} · G{friendsRoom.gameNumber}
-              </span>
-            )}
-          </div>
-
-          {/* Simultaneous disconnect banner */}
-          {bothDisconnected && isPlaying && (
-            <div className="mx-3 px-3 py-1 rounded-lg bg-red-950/70 border border-red-500/40 text-center text-[11px] font-medium text-red-200 font-clock">
-              Keduanya terputus · Timer individu dijeda · Batal dalam{' '}
-              {Math.ceil((disconnectState.bothDisconnectedRemainingMs ?? 0) / 1000)}d
-            </div>
-          )}
-
-          {/* Top Player Panel: Opponent (or Black in Local 1v1) */}
-          <div className="px-3">
-            <PlayerPanel
-              color={topColor}
-              panelPosition="top"
-              customLabel={topPanelDisplay.label}
-              customLabelNode={topPanelDisplay.labelNode}
-              pieceSkin={equippedPiece}
-              isActiveTurn={isPlaying && gameState.turn === topColor}
-              isClockPaused={isPromotionPaused && gameState.turn === topColor}
-              isThinking={topIsBot && isAiThinking}
-              isUnlimited={isUnlimited}
-              timeMs={topColor === 'w' ? whiteTimeMs : blackTimeMs}
-              capturedPieces={
-                topColor === 'w' ? gameState.capturedByWhite : gameState.capturedByBlack
-              }
-              opponentCapturedPieces={
-                topColor === 'w' ? gameState.capturedByBlack : gameState.capturedByWhite
-              }
-              inCheck={isPlaying && gameState.inCheck === topColor}
-              isConnected={disconnectState[topColor].connected}
-              disconnectRemainingMs={disconnectState[topColor].remainingMs}
-              bothDisconnected={bothDisconnected}
-              chatBubbleText={chatBubbles[topColor]?.text ?? null}
-              aiChatBubbleText={topIsBot && isWniActive ? wniBubbleText : null}
-              showMuteButton={isPlaying && gameMode !== 'vs_ai' && topColor !== localPlayer}
-              isMuted={isOpponentMuted}
-              onToggleMute={() => setIsOpponentMuted((prev) => !prev)}
-            />
-          </div>
-
-          {/* Full-width Portrait Chessboard (edge-to-edge on mobile, auto-flipped when playing Black) */}
-          <div className="relative w-full">
-            <ChessBoard
-              board={gameState.board}
-              selectedSquare={selectedSquare}
-              legalMoves={legalMoves}
-              lastMove={gameState.lastMove}
-              inCheck={gameState.inCheck}
-              pendingPromotion={pendingPromotion}
-              disabled={isBoardLocked}
-              isFlipped={isBoardFlipped}
-              boardSkin={equippedBoard}
-              pieceSkin={equippedPiece}
-              onSquareClick={handleSquareClick}
-            />
-
-            {pendingPromotion?.phase === 'selecting' && (
-              <PromotionModal
-                color={pendingPromotion.color}
-                remainingSeconds={pendingPromotion.remainingSelectSec}
-                pieceSkin={equippedPiece}
-                onSelect={handlePromotionSelect}
-              />
-            )}
-          </div>
-
-          {/* Bottom Player Panel: Local Player (or White in Local 1v1) */}
-          <div className="px-3">
-            <PlayerPanel
-              color={bottomColor}
-              panelPosition="bottom"
-              customLabel={bottomPanelDisplay.label}
-              customLabelNode={bottomPanelDisplay.labelNode}
-              pieceSkin={equippedPiece}
-              isActiveTurn={isPlaying && gameState.turn === bottomColor}
-              isClockPaused={isPromotionPaused && gameState.turn === bottomColor}
-              isThinking={bottomIsBot && isAiThinking}
-              isUnlimited={isUnlimited}
-              timeMs={bottomColor === 'w' ? whiteTimeMs : blackTimeMs}
-              capturedPieces={
-                bottomColor === 'w' ? gameState.capturedByWhite : gameState.capturedByBlack
-              }
-              opponentCapturedPieces={
-                bottomColor === 'w' ? gameState.capturedByBlack : gameState.capturedByWhite
-              }
-              inCheck={isPlaying && gameState.inCheck === bottomColor}
-              isConnected={disconnectState[bottomColor].connected}
-              disconnectRemainingMs={disconnectState[bottomColor].remainingMs}
-              bothDisconnected={bothDisconnected}
-              chatBubbleText={chatBubbles[bottomColor]?.text ?? null}
-              aiChatBubbleText={bottomIsBot && isWniActive ? wniBubbleText : null}
-              showMuteButton={false}
-              isMuted={isOpponentMuted}
-              onToggleMute={() => setIsOpponentMuted((prev) => !prev)}
-            />
-          </div>
-
-          {/* Tahap 2 Action Bar: Tawar Remis · Menyerah · Chat */}
-          {isPlaying && (
-            <MatchActionBar
-              canOfferDraw={canOffer}
-              drawCooldownMoves={drawCooldownRemaining}
-              hasPendingOffer={Boolean(drawOffer)}
-              chatRemainingQuota={chatRemainingQuota}
-              chatCooldownSec={chatCooldownSec}
-              isChatOpen={isChatOpen}
-              onOfferDraw={handleOfferDraw}
-              onOpenResign={() => setResignConfirm({ side: localPlayer })}
-              onToggleChat={() => setIsChatOpen((prev) => !prev)}
-            />
-          )}
-        </section>
-
-        {/* Quiet unboxed turn/move + wallet metadata footer */}
-        <footer className="px-3 pb-1.5 pt-0.5 flex items-center justify-between text-[11px] text-[#7D8794]">
-          <span className="font-clock">
-            {economy.balance.toLocaleString('id-ID')} 🪙 · Rating {economy.rating} · L{gameState.fullmoveNumber}
-          </span>
-          <span>
-            {pendingPromotion?.phase === 'delay'
-              ? 'Menyiapkan promosi...'
-              : pendingPromotion?.phase === 'selecting'
-              ? 'Pilih bidak promosi'
-              : isPlaying
-              ? `Giliran ${gameState.turn === 'w' ? 'Putih' : 'Hitam'}`
-              : 'Permainan selesai'}
-          </span>
-        </footer>
-      </main>
       )}
 
-      {/* Tahap 5: Sequential Home Popup Queue (1 -> 2 -> 3 -> 4) */}
-      <HomePopupQueueModal
-        activePopup={activeHomePopup}
-        queueLength={homePopupQueue.length}
-        availableBalance={economy.balance}
+      <AppModals
+        activeScreen={activeScreen}
+        gameMode={gameMode}
+        isPlaying={isPlaying}
+        isOnlineMode={isOnlineMode}
+        isOnlineRealtimeMatch={isOnlineRealtimeMatch}
+        localPlayer={localPlayer}
+        botLevel={botLevel}
+        humanColor={humanColor}
+        timeMode={timeMode}
+        easyAutoPromoteQueen={easyAutoPromoteQueen}
+        wniChatEnabled={wniChatEnabled}
+        economy={economy}
+        profile={profile}
+        inventory={inventory}
+        shopAds={shopAds}
+        todayWibDate={todayWibDate}
+        effectiveNowMs={effectiveNowMs}
         vipActive={vipActive}
-        checkInNextDay={checkInStatus.nextDayIndex}
-        checkInRewardCoins={checkInStatus.rewardCoins}
-        checkInWasReset={checkInStatus.wasResetForMissedDay}
+        legendActive={legendActive}
+        effectiveActiveTitle={effectiveActiveTitle}
+        localNameDisplay={localNameDisplay}
+        rankedOpponentDisplay={rankedOpponentDisplay}
+        equippedPiece={equippedPiece}
+        checkInStatus={checkInStatus}
+        activeHomePopup={activeHomePopup}
+        homePopupQueueLength={homePopupQueue.length}
+        adWatchPurpose={adWatchPurpose}
+        isShopOpen={isShopOpen}
+        isInventoryOpen={isInventoryOpen}
+        isProfileOpen={isProfileOpen}
+        isLeaderboardOpen={isLeaderboardOpen}
+        leaderboardLoading={leaderboardLoading}
+        leaderboardError={leaderboardError}
+        leaderboardTopPlayers={leaderboardTopPlayers}
+        leaderboardSelfEntry={leaderboardSelfEntry}
+        leaderboardSelfRank={leaderboardSelfRank}
+        appUpdateInfo={appUpdateInfo}
+        isEventModalOpen={isEventModalOpen}
+        isSetupOpen={isSetupOpen}
+        isFriendsModalOpen={isFriendsModalOpen}
+        friendsRoom={friendsRoom}
+        friendsNotice={friendsNotice}
+        isFriendsBusy={isFriendsBusy}
+        nextFriendsColor={nextFriendsColor}
+        isOnlineModeSelectOpen={isOnlineModeSelectOpen}
+        isMatchmakingOpen={isMatchmakingOpen}
+        rankedSession={rankedSession}
+        rankedSummary={rankedSummary}
+        drawOffer={drawOffer}
+        resignConfirm={resignConfirm}
+        isRankedExitConfirmOpen={isRankedExitConfirmOpen}
+        isChatOpen={isChatOpen}
+        chatSentCount={localQuota.sentCount}
+        chatCooldownSec={chatCooldownSec}
+        resultModalDelayed={resultModalDelayed}
+        effectiveResult={effectiveResult}
         onSafetyNetWatchAd={() => setAdWatchPurpose('safety_net')}
         onSafetyNetLater={() => setDismissedSafetyNetThisVisit(true)}
         onVipExtend={handleActivateOrExtendVip}
@@ -2454,306 +1693,120 @@ export default function App() {
         onClaimWelcome={handleClaimWelcome}
         onClaimDailyCheckIn={handleClaimDailyCheckIn}
         onCheckInLater={() => setDismissedCheckInThisVisit(true)}
-      />
-
-      {/* Tahap 5: Simulated Full-Ad Watcher (Safety Net +20 / Shop Ad +100) */}
-      {adWatchPurpose && (
-        <AdWatchModal
-          purpose={adWatchPurpose}
-          rewardCoins={
-            adWatchPurpose === 'safety_net'
-              ? SAFETY_NET_REWARD_COINS
-              : SHOP_AD_REWARD_COINS
-          }
-          onCompleteClaim={handleCompleteAdWatch}
-        />
-      )}
-
-      {/* Tahap 5: Shop (Khusus Beli & Iklan Shop) */}
-      {isShopOpen && (
-        <ShopModal
-          balance={economy.balance}
-          lockedAmount={economy.lockedAmount}
-          inventory={inventory}
-          shopAds={shopAds}
-          todayWibDate={todayWibDate}
-          hasLegendAccess={legendActive}
-          vipActive={vipActive}
-          supporterOwned={profile.membership.supporterOwned}
-          onBuyCosmetic={handleBuyCosmetic}
-          onBuyVip={handleActivateOrExtendVip}
-          onBuySupporter={handleBuySupporter}
-          onWatchShopAd={() => setAdWatchPurpose('shop_ad')}
-          onClose={() => setIsShopOpen(false)}
-        />
-      )}
-
-      {/* Tahap 5: Inventory (Khusus Pasang) */}
-      {isInventoryOpen && (
-        <InventoryModal
-          inventory={inventory}
-          vipActive={vipActive}
-          supporterOwned={profile.membership.supporterOwned}
-          onEquipCosmetic={handleEquipCosmetic}
-          onClose={() => setIsInventoryOpen(false)}
-        />
-      )}
-
-      {/* Tahap 5: Profil, Title & LEGEND */}
-      {isProfileOpen && (
-        <ProfileModal
-          profile={profile}
-          rating={economy.rating}
-          nowMs={effectiveNowMs}
-          onUpdateUsername={(nextUsername) => {
-            const updatedAtMs = Date.now();
-            const updatedProfile: ProfileProgressionState = {
-              ...profile,
-              playerName: nextUsername,
-              usernameUpdatedAtMs: updatedAtMs,
-            };
-            setProfile(updatedProfile);
-            void syncPlayerToSupabase(updatedProfile, economy.rating);
-          }}
-          onSelectTitle={(titleId) =>
-            setProfile((prev) => ({ ...prev, activeTitleId: titleId }))
-          }
-          onToggleLegendRgb={() =>
-            setProfile((prev) => ({
-              ...prev,
-              displaySettings: {
-                ...prev.displaySettings,
-                useLegendRgb: !prev.displaySettings.useLegendRgb,
-              },
-            }))
-          }
-          onSelectPreferredNameColor={(preferredNameColor) =>
-            setProfile((prev) => ({
-              ...prev,
-              displaySettings: { ...prev.displaySettings, preferredNameColor },
-            }))
-          }
-          onToggleDisableOpponentRgb={() =>
-            setProfile((prev) => ({
-              ...prev,
-              displaySettings: {
-                ...prev.displaySettings,
-                disableOpponentRgb: !prev.displaySettings.disableOpponentRgb,
-              },
-            }))
-          }
-          onClose={() => setIsProfileOpen(false)}
-        />
-      )}
-
-      {/* Leaderboard Global Modal */}
-      {isLeaderboardOpen && (
-        <LeaderboardModal
-          loading={leaderboardLoading}
-          error={leaderboardError}
-          topPlayers={leaderboardTopPlayers}
-          currentPlayerEntry={leaderboardSelfEntry}
-          currentPlayerRank={leaderboardSelfRank}
-          profile={profile}
-          rating={economy.rating}
-          nowMs={effectiveNowMs}
-          onRefresh={() => {
-            void handleLoadLeaderboard();
-          }}
-          onClose={() => setIsLeaderboardOpen(false)}
-        />
-      )}
-
-      {/* APK Auto-Update Notification Modal */}
-      {appUpdateInfo && (
-        <AppUpdateModal
-          updateInfo={appUpdateInfo}
-          onDismiss={() => setAppUpdateInfo(null)}
-        />
-      )}
-
-      {/* Event & Hadiah (Daily Check-in & Events) */}
-      {isEventModalOpen && (
-        <EventModal
-          vipActive={vipActive}
-          checkInStatus={checkInStatus}
-          onClaimCheckIn={handleClaimDailyCheckIn}
-          onClose={() => setIsEventModalOpen(false)}
-        />
-      )}
-
-      {/* Setup Play vs AI Modal */}
-      {isSetupOpen && (
-        <VsAiSetupModal
-          currentBotLevel={botLevel}
-          currentHumanColor={humanColor}
-          currentTimeMode={timeMode}
-          easyAutoPromoteQueen={easyAutoPromoteQueen}
-          wniChatEnabled={wniChatEnabled}
-          onToggleWniChat={(nextValue) => {
-            setWniChatEnabled(nextValue);
-            if (!nextValue) setWniBubbleText(null);
-          }}
-          onStartMatch={(cfg) => {
-            setIsSetupOpen(false);
-            setActiveScreen('game');
-            resetMatch(cfg);
-          }}
-          onClose={() => setIsSetupOpen(false)}
-        />
-      )}
-
-      {/* Real-Time Play vs Friend Lobby Modal */}
-      {isFriendsModalOpen && (
-        <FriendsLobbyModal
-          room={friendsRoom}
-          noticeMessage={friendsNotice}
-          isBusy={isFriendsBusy}
-          onCreateRoom={(selectedTime) => {
-            void handleCreateFriendsRoom(selectedTime);
-          }}
-          onJoinRoomByCode={(code) => {
-            void handleJoinRoomByCode(code);
-          }}
-          onUpdateLobbySettings={handleUpdateFriendsLobbySettings}
-          onLeaveRoom={handleLeaveFriendsLobby}
-          onBackToMenu={handleRequestBackToMenu}
-          onClose={() => setIsFriendsModalOpen(false)}
-        />
-      )}
-
-      {/* Play Online: Modal Pilih Casual vs Ranked */}
-      {isOnlineModeSelectOpen && (
-        <OnlineModeSelectModal
-          economy={economy}
-          selectedStake={rankedSession.stake}
-          selectedTimeMode={rankedSession.timeMode}
-          onSelectStake={(stake: RankedStake) =>
-            setRankedSession((prev) => ({ ...prev, stake, abortNotice: null }))
-          }
-          onSelectTime={(rt: RankedTimeControlId) =>
-            setRankedSession((prev) => ({ ...prev, timeMode: rt, abortNotice: null }))
-          }
-          onChooseCasual={() => {
-            void handleStartOnlineSearch('casual');
-          }}
-          onChooseRanked={() => {
-            void handleStartOnlineSearch('ranked');
-          }}
-          onClose={() => setIsOnlineModeSelectOpen(false)}
-        />
-      )}
-
-      {/* Play Online: Modal Pencarian Lawan (Casual / Ranked) */}
-      {isMatchmakingOpen &&
-        (rankedSession.phase === 'searching' ||
-          rankedSession.phase === 'timeout_options' ||
-          rankedSession.phase === 'disconnected_aborted') && (
-          <MatchmakingModal
-            economy={economy}
-            session={rankedSession}
-            onCancelSearch={handleCancelOnlineSearch}
-            onContinueExpandedSearch={() =>
-              setRankedSession((prev) => continueExpandedSearch(prev))
+        onCompleteAdWatch={handleCompleteAdWatch}
+        onBuyCosmetic={handleBuyCosmetic}
+        onBuySupporter={handleBuySupporter}
+        onWatchShopAd={() => setAdWatchPurpose('shop_ad')}
+        onCloseShop={() => setIsShopOpen(false)}
+        onEquipCosmetic={handleEquipCosmetic}
+        onCloseInventory={() => setIsInventoryOpen(false)}
+        onUpdateUsername={(nextUsername) => {
+          const updatedAtMs = Date.now();
+          const updatedProfile: ProfileProgressionState = {
+            ...profile,
+            playerName: nextUsername,
+            usernameUpdatedAtMs: updatedAtMs,
+          };
+          setProfile(updatedProfile);
+          void syncPlayerToSupabase(updatedProfile, economy.rating);
+        }}
+        onSelectTitle={(titleId) =>
+          setProfile((prev) => ({ ...prev, activeTitleId: titleId }))
+        }
+        onToggleLegendRgb={() =>
+          setProfile((prev) => ({
+            ...prev,
+            displaySettings: {
+              ...prev.displaySettings,
+              useLegendRgb: !prev.displaySettings.useLegendRgb,
+            },
+          }))
+        }
+        onSelectPreferredNameColor={(preferredNameColor) =>
+          setProfile((prev) => ({
+            ...prev,
+            displaySettings: { ...prev.displaySettings, preferredNameColor },
+          }))
+        }
+        onToggleDisableOpponentRgb={() =>
+          setProfile((prev) => ({
+            ...prev,
+            displaySettings: {
+              ...prev.displaySettings,
+              disableOpponentRgb: !prev.displaySettings.disableOpponentRgb,
+            },
+          }))
+        }
+        onCloseProfile={() => setIsProfileOpen(false)}
+        onRefreshLeaderboard={() => {
+          void handleLoadLeaderboard();
+        }}
+        onCloseLeaderboard={() => setIsLeaderboardOpen(false)}
+        onDismissAppUpdate={() => setAppUpdateInfo(null)}
+        onCloseEvent={() => setIsEventModalOpen(false)}
+        onToggleWniChat={(nextValue) => {
+          setWniChatEnabled(nextValue);
+          if (!nextValue) setWniBubbleText(null);
+        }}
+        onStartVsAiMatch={(cfg) => {
+          setIsSetupOpen(false);
+          setActiveScreen('game');
+          resetMatch(cfg);
+        }}
+        onCloseSetup={() => setIsSetupOpen(false)}
+        onCreateFriendsRoom={(selectedTime) => {
+          void handleCreateFriendsRoom(selectedTime);
+        }}
+        onJoinFriendsRoomByCode={(code) => {
+          void handleJoinRoomByCode(code);
+        }}
+        onUpdateFriendsLobbySettings={handleUpdateFriendsLobbySettings}
+        onLeaveFriendsLobby={handleLeaveFriendsLobby}
+        onBackToMenu={handleRequestBackToMenu}
+        onCloseFriendsModal={() => setIsFriendsModalOpen(false)}
+        onSelectOnlineStake={(stake: RankedStake) =>
+          setRankedSession((prev) => ({ ...prev, stake, abortNotice: null }))
+        }
+        onSelectOnlineTime={(rt: RankedTimeControlId) =>
+          setRankedSession((prev) => ({ ...prev, timeMode: rt, abortNotice: null }))
+        }
+        onChooseCasual={() => {
+          void handleStartOnlineSearch('casual');
+        }}
+        onChooseRanked={() => {
+          void handleStartOnlineSearch('ranked');
+        }}
+        onCloseOnlineModeSelect={() => setIsOnlineModeSelectOpen(false)}
+        onCancelOnlineSearch={handleCancelOnlineSearch}
+        onContinueExpandedSearch={() =>
+          setRankedSession((prev) => continueExpandedSearch(prev))
+        }
+        onAcceptDraw={handleAcceptDraw}
+        onRejectDraw={handleRejectDraw}
+        onCancelResign={() => setResignConfirm(null)}
+        onConfirmResign={handleConfirmResign}
+        onCancelRankedExit={() => setIsRankedExitConfirmOpen(false)}
+        onConfirmRankedExit={handleConfirmRankedExitToMenu}
+        onSendQuickChat={(text) => sendQuickChat(localPlayer, text)}
+        onCloseQuickChat={() => setIsChatOpen(false)}
+        onRestartFromResult={() => {
+          if (gameMode === 'ranked') {
+            if (canAffordRankedStake(economy, rankedSession.stake)) {
+              void handleStartOnlineSearch('ranked');
+            } else {
+              setIsOnlineModeSelectOpen(true);
             }
-            onBackToMenu={handleRequestBackToMenu}
-          />
-        )}
-
-      {/* Non-Skippable 3-Second Online VS Screen */}
-      {rankedSession.phase === 'vs_screen' && rankedSession.opponent && (
-        <VsScreenOverlay
-          onlineMode={rankedSession.onlineMode}
-          playerName={profile.playerName}
-          playerRating={economy.rating}
-          playerTitle={effectiveActiveTitle}
-          playerNameDisplay={localNameDisplay}
-          opponentNameDisplay={rankedOpponentDisplay}
-          pieceSkin={equippedPiece}
-          localColor={rankedSession.localColor}
-          opponent={rankedSession.opponent}
-          stake={rankedSession.stake}
-          timeMode={rankedSession.timeMode}
-          countdownSec={rankedSession.vsCountdownSec}
-        />
-      )}
-
-      {/* Draw Offer Popup (non-blocking clock) */}
-      {activeScreen === 'game' &&
-        isPlaying &&
-        gameMode !== 'vs_ai' &&
-        drawOffer &&
-        (!isOnlineRealtimeMatch || drawOffer.from !== localPlayer) && (
-          <DrawOfferModal
-            offer={drawOffer}
-            onAccept={handleAcceptDraw}
-            onReject={handleRejectDraw}
-          />
-        )}
-
-      {/* Resign Confirmation Popup (clock keeps running) */}
-      {activeScreen === 'game' && isPlaying && resignConfirm && (
-        <ResignModal
-          side={resignConfirm.side}
-          onCancel={() => setResignConfirm(null)}
-          onConfirmResign={handleConfirmResign}
-        />
-      )}
-
-      {/* Active Online (Ranked / Casual) Exit-to-Menu Confirmation Modal */}
-      {activeScreen === 'game' && isPlaying && isOnlineMode && isRankedExitConfirmOpen && (
-        <RankedExitModal
-          stake={rankedSession.stake}
-          isCasual={gameMode === 'casual'}
-          onCancel={() => setIsRankedExitConfirmOpen(false)}
-          onConfirmExit={handleConfirmRankedExitToMenu}
-        />
-      )}
-
-      {/* Quick Chat Preset Drawer */}
-      {activeScreen === 'game' && isPlaying && isChatOpen && (
-        <QuickChatPanel
-          senderSide={localPlayer}
-          sentCount={localQuota.sentCount}
-          cooldownRemainingSec={chatCooldownSec}
-          onSend={(text) => sendQuickChat(localPlayer, text)}
-          onClose={() => setIsChatOpen(false)}
-        />
-      )}
-
-      {/* Result Modal (Friends auto-swap rematch / Casual / Ranked 5% fee + rating breakdown / AI / 1v1) */}
-      {activeScreen === 'game' &&
-        !resultModalDelayed &&
-        !isOnlineModeSelectOpen &&
-        !isMatchmakingOpen &&
-        !isFriendsModalOpen &&
-        !isSetupOpen &&
-        rankedSession.phase !== 'vs_screen' && (
-          <GameResultModal
-            result={effectiveResult}
-            gameMode={gameMode}
-            nextFriendsColor={nextFriendsColor}
-            rankedSummary={isOnlineMode ? rankedSummary : null}
-            onRestart={() => {
-              if (gameMode === 'ranked') {
-                if (canAffordRankedStake(economy, rankedSession.stake)) {
-                  void handleStartOnlineSearch('ranked');
-                } else {
-                  setIsOnlineModeSelectOpen(true);
-                }
-              } else if (gameMode === 'casual') {
-                void handleStartOnlineSearch('casual');
-              } else {
-                resetMatch();
-              }
-            }}
-            onFriendsRematch={() => {
-              void handleFriendsRematch();
-            }}
-            onFriendsNewRoom={handleFriendsNewRoom}
-            onBackToMenu={handleRequestBackToMenu}
-          />
-        )}
+          } else if (gameMode === 'casual') {
+            void handleStartOnlineSearch('casual');
+          } else {
+            resetMatch();
+          }
+        }}
+        onFriendsRematch={() => {
+          void handleFriendsRematch();
+        }}
+        onFriendsNewRoom={handleFriendsNewRoom}
+      />
     </div>
   );
 }

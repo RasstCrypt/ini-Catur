@@ -1,3 +1,4 @@
+import { memo, useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { Clock, Infinity as InfinityIcon, Pause, Volume2, VolumeX, WifiOff } from 'lucide-react';
 import { PIECE_VALUES } from '../../engine/rules';
@@ -15,7 +16,9 @@ interface PlayerPanelProps {
   isClockPaused: boolean;
   isThinking?: boolean;
   isUnlimited: boolean;
-  timeMs: number | null;
+  timeMs?: number | null;
+  subscribeTime?: (color: Color, listener: () => void) => () => void;
+  getTimeMs?: (color: Color) => number | null;
   capturedPieces: PieceType[];
   opponentCapturedPieces: PieceType[];
   inCheck: boolean;
@@ -48,7 +51,79 @@ function calcMaterialScore(pieces: PieceType[]): number {
   return pieces.reduce((sum, type) => sum + PIECE_VALUES[type], 0);
 }
 
-export function PlayerPanel({
+interface PlayerClockBadgeProps {
+  color: Color;
+  sideLabel: string;
+  isActiveTurn: boolean;
+  isClockPaused: boolean;
+  isUnlimited: boolean;
+  timeMs?: number | null;
+  subscribeTime?: (color: Color, listener: () => void) => () => void;
+  getTimeMs?: (color: Color) => number | null;
+}
+
+const PlayerClockBadge = memo(function PlayerClockBadge({
+  color,
+  sideLabel,
+  isActiveTurn,
+  isClockPaused,
+  isUnlimited,
+  timeMs = null,
+  subscribeTime,
+  getTimeMs,
+}: PlayerClockBadgeProps) {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!subscribeTime) return () => {};
+      return subscribeTime(color, onStoreChange);
+    },
+    [subscribeTime, color]
+  );
+
+  const getSnapshot = useCallback(
+    () => (getTimeMs ? getTimeMs(color) : timeMs),
+    [getTimeMs, color, timeMs]
+  );
+
+  const liveTimeMs = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const isLowTime = !isUnlimited && liveTimeMs !== null && liveTimeMs <= 20_000 && liveTimeMs > 0;
+  const isTimeZero = !isUnlimited && liveTimeMs !== null && liveTimeMs <= 0;
+
+  return (
+    <div
+      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-clock text-base sm:text-lg font-bold tracking-tight ${
+        isTimeZero
+          ? 'bg-red-950/70 border-red-500/60 text-red-300'
+          : isActiveTurn && isClockPaused
+          ? 'bg-amber-950/50 border-amber-400/50 text-amber-200'
+          : isActiveTurn && isLowTime
+          ? 'bg-red-950/60 border-red-500/50 text-red-300'
+          : isActiveTurn
+          ? 'bg-[#2E3640] border-white/20 text-white'
+          : 'bg-[#15181C] border-white/8 text-[#8D96A3]'
+      }`}
+      aria-label={`Jam ${sideLabel}`}
+    >
+      {isUnlimited ? (
+        <div className="flex items-center gap-1 text-xs font-medium py-0.5">
+          <InfinityIcon className="w-4 h-4" aria-hidden="true" />
+          <span className="whitespace-nowrap">Tanpa Batas</span>
+        </div>
+      ) : (
+        <>
+          {isActiveTurn && isClockPaused ? (
+            <Pause className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+          ) : (
+            <Clock className="w-3.5 h-3.5 opacity-60" aria-hidden="true" />
+          )}
+          <span>{formatClock(liveTimeMs ?? 0)}</span>
+        </>
+      )}
+    </div>
+  );
+});
+
+export const PlayerPanel = memo(function PlayerPanel({
   color,
   customLabel,
   customLabelNode,
@@ -57,7 +132,9 @@ export function PlayerPanel({
   isClockPaused,
   isThinking = false,
   isUnlimited,
-  timeMs,
+  timeMs = null,
+  subscribeTime,
+  getTimeMs,
   capturedPieces,
   opponentCapturedPieces,
   inCheck,
@@ -75,12 +152,11 @@ export function PlayerPanel({
   const sideLabel = customLabel ?? (color === 'w' ? 'Putih' : 'Hitam');
   const capturedPieceColor: Color = color === 'w' ? 'b' : 'w';
 
-  const myPoints = calcMaterialScore(capturedPieces);
-  const oppPoints = calcMaterialScore(opponentCapturedPieces);
-  const advantage = myPoints - oppPoints;
-
-  const isLowTime = !isUnlimited && timeMs !== null && timeMs <= 20_000 && timeMs > 0;
-  const isTimeZero = !isUnlimited && timeMs !== null && timeMs <= 0;
+  const advantage = useMemo(() => {
+    const myPoints = calcMaterialScore(capturedPieces);
+    const oppPoints = calcMaterialScore(opponentCapturedPieces);
+    return myPoints - oppPoints;
+  }, [capturedPieces, opponentCapturedPieces]);
 
   return (
     <div
@@ -214,37 +290,17 @@ export function PlayerPanel({
           </button>
         )}
 
-        <div
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-clock text-base sm:text-lg font-bold tracking-tight ${
-            isTimeZero
-              ? 'bg-red-950/70 border-red-500/60 text-red-300'
-              : isActiveTurn && isClockPaused
-              ? 'bg-amber-950/50 border-amber-400/50 text-amber-200'
-              : isActiveTurn && isLowTime
-              ? 'bg-red-950/60 border-red-500/50 text-red-300'
-              : isActiveTurn
-              ? 'bg-[#2E3640] border-white/20 text-white'
-              : 'bg-[#15181C] border-white/8 text-[#8D96A3]'
-          }`}
-          aria-label={`Jam ${sideLabel}`}
-        >
-          {isUnlimited ? (
-            <div className="flex items-center gap-1 text-xs font-medium py-0.5">
-              <InfinityIcon className="w-4 h-4" aria-hidden="true" />
-              <span className="whitespace-nowrap">Tanpa Batas</span>
-            </div>
-          ) : (
-            <>
-              {isActiveTurn && isClockPaused ? (
-                <Pause className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-              ) : (
-                <Clock className="w-3.5 h-3.5 opacity-60" aria-hidden="true" />
-              )}
-              <span>{formatClock(timeMs ?? 0)}</span>
-            </>
-          )}
-        </div>
+        <PlayerClockBadge
+          color={color}
+          sideLabel={sideLabel}
+          isActiveTurn={isActiveTurn}
+          isClockPaused={isClockPaused}
+          isUnlimited={isUnlimited}
+          timeMs={timeMs}
+          subscribeTime={subscribeTime}
+          getTimeMs={getTimeMs}
+        />
       </div>
     </div>
   );
-}
+});

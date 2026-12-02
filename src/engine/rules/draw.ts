@@ -1,4 +1,4 @@
-import { getAllLegalMoves } from './moves';
+import { hasLegalEnPassantCapture } from './moves';
 import type { Board, CastlingRights, Color, DrawReason, Square } from './types';
 
 interface PieceInventory {
@@ -122,12 +122,8 @@ export function getPositionKey(
     (castling.bQ ? 'q' : '') || '-';
 
   let epStr = '-';
-  if (enPassantTarget) {
-    const legalMoves = getAllLegalMoves(board, turn, castling, enPassantTarget);
-    const hasLegalEp = legalMoves.some((m) => m.isEnPassant);
-    if (hasLegalEp) {
-      epStr = `${enPassantTarget.row},${enPassantTarget.col}`;
-    }
+  if (enPassantTarget && hasLegalEnPassantCapture(board, turn, enPassantTarget)) {
+    epStr = `${enPassantTarget.row},${enPassantTarget.col}`;
   }
 
   return `${boardStr} ${turn} ${castlingStr} ${epStr}`;

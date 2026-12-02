@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { FILES, RANKS, findKing } from '../../engine/rules';
 import type { Board, Color, LegalMove, PendingPromotion, Square } from '../../engine/rules';
 import type { BoardSkinPalette, PieceSkinPalette } from '../../features/shopInventory';
@@ -23,7 +24,7 @@ function sameSquare(a: Square | null | undefined, row: number, col: number): boo
 
 const DISPLAY_INDICES = [0, 1, 2, 3, 4, 5, 6, 7] as const;
 
-export function ChessBoard({
+export const ChessBoard = memo(function ChessBoard({
   board,
   selectedSquare,
   legalMoves,
@@ -36,7 +37,22 @@ export function ChessBoard({
   pieceSkin,
   onSquareClick,
 }: ChessBoardProps) {
-  const checkedKingSquare = inCheck ? findKing(board, inCheck) : null;
+  const checkedKingSquare = useMemo(
+    () => (inCheck ? findKing(board, inCheck) : null),
+    [board, inCheck]
+  );
+  const legalMoveBySquare = useMemo(() => {
+    const map = new Map<number, LegalMove>();
+    for (let i = 0; i < legalMoves.length; i++) {
+      const move = legalMoves[i];
+      const key = move.to.row * 8 + move.to.col;
+      if (!map.has(key)) {
+        map.set(key, move);
+      }
+    }
+    return map;
+  }, [legalMoves]);
+
   const lightHex = boardSkin?.lightHex ?? '#EAE4D7';
   const darkHex = boardSkin?.darkHex ?? '#5B7A67';
   const frameHex = boardSkin?.frameHex ?? '#2A332D';
@@ -60,7 +76,7 @@ export function ChessBoard({
             const isLastFrom = sameSquare(lastMove?.from, row, col);
             const isLastTo = sameSquare(lastMove?.to, row, col);
             const isCheckedKing = sameSquare(checkedKingSquare, row, col);
-            const legalMove = legalMoves.find((m) => m.to.row === row && m.to.col === col);
+            const legalMove = legalMoveBySquare.get(row * 8 + col);
 
             // During promotion delay/selection, preview the pawn on its destination square
             let displayPiece = cellPiece;
@@ -157,4 +173,4 @@ export function ChessBoard({
       </div>
     </div>
   );
-}
+});

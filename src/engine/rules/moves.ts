@@ -393,6 +393,53 @@ export function getAllLegalMoves(
   return all;
 }
 
+export function hasLegalEnPassantCapture(
+  board: Board,
+  turn: Color,
+  enPassantTarget: Square
+): boolean {
+  if (!isInsideBoard(enPassantTarget.row, enPassantTarget.col)) return false;
+
+  const dir = turn === 'w' ? -1 : 1;
+  const pawnRow = enPassantTarget.row - dir;
+  if (!isInsideBoard(pawnRow, enPassantTarget.col)) return false;
+
+  const enemy = opponentOf(turn);
+  const target = board[enPassantTarget.row][enPassantTarget.col];
+  if (target && target.color === enemy) return false;
+
+  const epPawn = board[pawnRow][enPassantTarget.col];
+  if (!epPawn || epPawn.color !== enemy || epPawn.type !== 'p') {
+    return false;
+  }
+
+  for (const dc of [-1, 1]) {
+    const pawnCol = enPassantTarget.col + dc;
+    if (!isInsideBoard(pawnRow, pawnCol)) continue;
+
+    const pawn = board[pawnRow][pawnCol];
+    if (!pawn || pawn.color !== turn || pawn.type !== 'p') continue;
+
+    // Shallow-copy only the two affected rows so caller's board is never mutated
+    const testBoard = board.slice();
+    const nextPawnRow = board[pawnRow].slice();
+    const nextEpRow = board[enPassantTarget.row].slice();
+
+    nextPawnRow[pawnCol] = null;
+    nextPawnRow[enPassantTarget.col] = null;
+    nextEpRow[enPassantTarget.col] = pawn;
+
+    testBoard[pawnRow] = nextPawnRow;
+    testBoard[enPassantTarget.row] = nextEpRow;
+
+    if (!isKingInCheck(testBoard, turn)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function updateCastlingRights(
   castling: CastlingRights,
   from: Square,

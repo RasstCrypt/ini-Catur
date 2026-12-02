@@ -1,3 +1,4 @@
+import type { RankedOutcome } from '../economyRating';
 import { opponentOf } from '../rules';
 import type { Color } from '../rules';
 import type { DrawCooldownState, MatchResult, MoveCountByColor } from './types';
@@ -59,4 +60,22 @@ export function createAgreedDrawResult(): MatchResult {
     status: 'draw',
     reason: 'draw_agreement',
   };
+}
+
+export function mapMatchResultToOutcome(
+  result: MatchResult,
+  localPlayer: Color
+): RankedOutcome {
+  if (result.status === 'cancelled') {
+    return 'cancelled';
+  }
+  if (
+    result.status === 'checkmate' ||
+    result.status === 'timeout' ||
+    result.status === 'resign' ||
+    result.status === 'disconnect_forfeit'
+  ) {
+    return result.winner === localPlayer ? 'win' : 'loss';
+  }
+  return 'draw';
 }

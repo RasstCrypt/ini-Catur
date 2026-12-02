@@ -1,4 +1,4 @@
-import { findKing, opponentOf } from '../rules';
+import { opponentOf } from '../rules';
 import type { Board, Color, PieceType } from '../rules';
 import type { BotLevel } from './types';
 
@@ -104,6 +104,15 @@ export function getPieceValue(type: PieceType): number {
   return PIECE_CP[type];
 }
 
+const PAWN_COLS_W = new Uint8Array(8);
+const PAWN_COLS_B = new Uint8Array(8);
+// Pre-allocated scratch buffers for synchronous WNI deferred heuristics (zero per-call heap allocation)
+const WNI_PIECE_ROWS = new Uint8Array(64);
+const WNI_PIECE_COLS = new Uint8Array(64);
+// 0 = pawn (14), 1 = queen (26), 2 = rook/bishop (20/10), 3 = knight (20)
+const WNI_PIECE_KIND = new Uint8Array(64);
+const WNI_ROOK_COLS = new Uint8Array(64);
+
 /**
  * Evaluates board strictly from `perspective` color in centipawns.
  * WNI mode adds king-attack pressure, open-file rooks, wing storms, and anti-passive penalties.
@@ -113,79 +122,89 @@ export function evaluateBoard(
   perspective: Color,
   level: BotLevel
 ): number {
+  const enemy = opponentOf(perspective);
+  const isEasy = level === 'easy';
+  const isWni = level === 'wni';
+
   let nonKingMaterial = 0;
   let wBishops = 0;
   let bBishops = 0;
-  const pawnColsW = [0, 0, 0, 0, 0, 0, 0, 0];
-  const pawnColsB = [0, 0, 0, 0, 0, 0, 0, 0];
-
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const piece = board[r][c];
-      if (!piece || piece.type === 'k') continue;
-      nonKingMaterial += PIECE_CP[piece.type];
-      if (piece.type === 'b') {
-        if (piece.color === 'w') wBishops++;
-        else bBishops++;
-      } else if (piece.type === 'p') {
-        if (piece.color === 'w') pawnColsW[c]++;
-        else pawnColsB[c]++;
-      }
-    }
-  }
-
-  const isEndgame = nonKingMaterial <= 2600;
-  const enemy = opponentOf(perspective);
-  const enemyKing = level === 'wni' ? findKing(board, enemy) : null;
+  let wKingRow = -1;
+  let wKingCol = -1;
+  let bKingRow = -1;
+  let bKingCol = -1;
+  let sleepingMinors = 0;
+  let wniCount = 0;
+  let wniRookCount = 0;
   let score = 0;
 
+  if (isWni) {
+    PAWN_COLS_W.fill(0);
+    PAWN_COLS_B.fill(0);
+  }
+
   for (let r = 0; r < 8; r++) {
+    const row = board[r];
     for (let c = 0; c < 8; c++) {
-      const piece = board[r][c];
+      const piece = row[c];
       if (!piece) continue;
 
-      const sign = piece.color === perspective ? 1 : -1;
-      let val = PIECE_CP[piece.type];
+      const { type, color } = piece;
+      const sign = color === perspective ? 1 : -1;
 
-      if (level !== 'easy') {
-        val += getPstBonus(piece.type, r, c, piece.color, isEndgame);
-      } else if (piece.type === 'p') {
-        const advance = piece.color === 'w' ? 7 - r : r;
+      if (type === 'k') {
+        if (color === 'w') {
+          if (wKingRow === -1) {
+            wKingRow = r;
+            wKingCol = c;
+          }
+        } else if (bKingRow === -1) {
+          bKingRow = r;
+          bKingCol = c;
+        }
+        score += sign * PIECE_CP.k;
+        continue;
+      }
+
+      const baseVal = PIECE_CP[type];
+      nonKingMaterial += baseVal;
+
+      if (type === 'b') {
+        if (color === 'w') wBishops++;
+        else bBishops++;
+      } else if (isWni && type === 'p') {
+        if (color === 'w') PAWN_COLS_W[c]++;
+        else PAWN_COLS_B[c]++;
+      }
+
+      let val = baseVal;
+
+      if (!isEasy) {
+        val += getPstBonus(type, r, c, color, false);
+      } else if (type === 'p') {
+        const advance = color === 'w' ? 7 - r : r;
         val += advance * 12;
       }
 
-      // WNI aggressive & tactical pressure heuristics
-      if (level === 'wni' && piece.color === perspective) {
-        const advance = piece.color === 'w' ? 7 - r : r;
-        const backRank = piece.color === 'w' ? 7 : 0;
+      // WNI aggressive & tactical pressure heuristics (non-king-zone / non-pawn-column parts)
+      if (isWni && color === perspective) {
+        const advance = color === 'w' ? 7 - r : r;
+        const backRank = color === 'w' ? 7 : 0;
 
-        if (piece.type !== 'k') {
-          // Reward pieces pressing into enemy territory
-          if (advance >= 4) {
-            val += 14;
-          }
-          // Reward pressure near enemy king's zone
-          if (enemyKing) {
-            const dist = Math.abs(r - enemyKing.row) + Math.abs(c - enemyKing.col);
-            if (dist <= 3) {
-              val += piece.type === 'q' ? 26 : piece.type === 'p' ? 14 : 20;
-            } else if (dist <= 4 && (piece.type === 'r' || piece.type === 'b')) {
-              val += 10;
-            }
-          }
+        if (advance >= 4) {
+          val += 14;
         }
 
-        // Open / half-open file bonus for Rooks
-        if (piece.type === 'r') {
-          const ownPawns = piece.color === 'w' ? pawnColsW[c] : pawnColsB[c];
-          const oppPawns = piece.color === 'w' ? pawnColsB[c] : pawnColsW[c];
-          if (ownPawns === 0 && oppPawns === 0) val += 24;
-          else if (ownPawns === 0) val += 14;
-        }
+        WNI_PIECE_ROWS[wniCount] = r;
+        WNI_PIECE_COLS[wniCount] = c;
+        WNI_PIECE_KIND[wniCount] =
+          type === 'q' ? 1 : type === 'p' ? 0 : type === 'n' ? 3 : 2;
+        wniCount++;
 
-        // Anti-passive penalty in middlegame for minor pieces left sleeping on back rank
-        if (!isEndgame && r === backRank && (piece.type === 'n' || piece.type === 'b')) {
-          val -= 14;
+        if (type === 'r') {
+          WNI_ROOK_COLS[wniRookCount++] = c;
+        } else if (r === backRank && (type === 'n' || type === 'b')) {
+          sleepingMinors++;
         }
       }
 
@@ -193,8 +212,58 @@ export function evaluateBoard(
     }
   }
 
+  const isEndgame = nonKingMaterial <= 2600;
+
+  if (!isEasy) {
+    if (wKingRow !== -1) {
+      const kPst = isEndgame
+        ? KING_END_PST[wKingRow][wKingCol]
+        : KING_MID_PST[wKingRow][wKingCol];
+      score += perspective === 'w' ? kPst : -kPst;
+    }
+    if (bKingRow !== -1) {
+      const kPst = isEndgame
+        ? KING_END_PST[7 - bKingRow][bKingCol]
+        : KING_MID_PST[7 - bKingRow][bKingCol];
+      score += perspective === 'b' ? kPst : -kPst;
+    }
+  }
+
+  if (isWni) {
+    const enemyKingRow = enemy === 'w' ? wKingRow : bKingRow;
+    const enemyKingCol = enemy === 'w' ? wKingCol : bKingCol;
+
+    if (enemyKingRow !== -1) {
+      for (let i = 0; i < wniCount; i++) {
+        const dist =
+          Math.abs(WNI_PIECE_ROWS[i] - enemyKingRow) +
+          Math.abs(WNI_PIECE_COLS[i] - enemyKingCol);
+        const kind = WNI_PIECE_KIND[i];
+        if (dist <= 3) {
+          score += kind === 1 ? 26 : kind === 0 ? 14 : 20;
+        } else if (dist <= 4 && kind === 2) {
+          score += 10;
+        }
+      }
+    }
+
+    const ownPawns = perspective === 'w' ? PAWN_COLS_W : PAWN_COLS_B;
+    const oppPawns = perspective === 'w' ? PAWN_COLS_B : PAWN_COLS_W;
+    for (let i = 0; i < wniRookCount; i++) {
+      const col = WNI_ROOK_COLS[i];
+      const own = ownPawns[col];
+      const opp = oppPawns[col];
+      if (own === 0 && opp === 0) score += 24;
+      else if (own === 0) score += 14;
+    }
+
+    if (!isEndgame && sleepingMinors > 0) {
+      score -= sleepingMinors * 14;
+    }
+  }
+
   // Bishop pair bonus for Hard & WNI
-  if (level === 'hard' || level === 'wni') {
+  if (level === 'hard' || isWni) {
     if ((perspective === 'w' ? wBishops : bBishops) >= 2) score += 34;
     if ((enemy === 'w' ? wBishops : bBishops) >= 2) score -= 34;
   }
