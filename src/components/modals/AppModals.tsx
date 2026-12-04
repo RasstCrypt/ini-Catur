@@ -1,7 +1,6 @@
 import type { BotLevel, GameMode, OnlineMatchMode } from '../../engine/ai';
 import type {
   PlayerEconomyState,
-  RankedPayoutBreakdown,
   RankedStake,
   RankedTimeControlId,
 } from '../../engine/economyRating';
@@ -31,12 +30,13 @@ import { SHOP_AD_REWARD_COINS } from '../../features/shopInventory';
 import { InventoryModal } from '../../features/shopInventory/InventoryModal';
 import { ShopModal } from '../../features/shopInventory/ShopModal';
 import { FriendsLobbyModal } from '../../features/friendsLobby/FriendsLobbyModal';
-import type { PlayerRow } from '../../lib/supabase';
+import type { LeaderboardEntryRow, LeaderboardSortBy } from '../../lib/supabase';
 import type { AppUpdateInfo } from '../../lib/supabaseService';
 import { VsAiSetupModal } from '../match/VsAiSetupModal';
 import { QuickChatPanel } from '../quickChat/QuickChatPanel';
 import { DrawOfferModal } from './DrawOfferModal';
 import { GameResultModal } from './GameResultModal';
+import type { OnlineMatchSummary } from './GameResultModal';
 import { RankedExitModal } from './RankedExitModal';
 import { ResignModal } from './ResignModal';
 
@@ -70,17 +70,24 @@ interface AppModalsProps {
     rewardCoins: number;
     wasResetForMissedDay: boolean;
   };
+  isClaimingCheckIn: boolean;
+  checkInError: string | null;
+  lastClaimedCheckInReward: number | null;
   activeHomePopup: HomePopupType | null;
   homePopupQueueLength: number;
   adWatchPurpose: SimulatedAdPurpose | null;
   isShopOpen: boolean;
+  buyingItemId: string | null;
+  shopError: string | null;
+  shopNotice: string | null;
   isInventoryOpen: boolean;
   isProfileOpen: boolean;
   isLeaderboardOpen: boolean;
+  leaderboardSortBy: LeaderboardSortBy;
   leaderboardLoading: boolean;
   leaderboardError: string | null;
-  leaderboardTopPlayers: PlayerRow[];
-  leaderboardSelfEntry: PlayerRow | null;
+  leaderboardTopPlayers: LeaderboardEntryRow[];
+  leaderboardSelfEntry: LeaderboardEntryRow | null;
   leaderboardSelfRank: number | null;
   appUpdateInfo: AppUpdateInfo | null;
   isEventModalOpen: boolean;
@@ -93,12 +100,7 @@ interface AppModalsProps {
   isOnlineModeSelectOpen: boolean;
   isMatchmakingOpen: boolean;
   rankedSession: RankedMatchSession;
-  rankedSummary: {
-    mode: OnlineMatchMode;
-    breakdown: RankedPayoutBreakdown;
-    newRating: number;
-    newBalance: number;
-  } | null;
+  rankedSummary: OnlineMatchSummary | null;
   drawOffer: DrawOfferState | null;
   resignConfirm: ResignConfirmState | null;
   isRankedExitConfirmOpen: boolean;
@@ -129,6 +131,7 @@ interface AppModalsProps {
   ) => void;
   onToggleDisableOpponentRgb: () => void;
   onCloseProfile: () => void;
+  onChangeLeaderboardSort: (sortBy: LeaderboardSortBy) => void;
   onRefreshLeaderboard: () => void;
   onCloseLeaderboard: () => void;
   onDismissAppUpdate: () => void;
@@ -163,6 +166,7 @@ interface AppModalsProps {
   onConfirmRankedExit: () => void;
   onSendQuickChat: (text: string) => void;
   onCloseQuickChat: () => void;
+  onRetrySettleCoins: () => void;
   onRestartFromResult: () => void;
   onFriendsRematch: () => void;
   onFriendsNewRoom: () => void;
@@ -193,13 +197,20 @@ export function AppModals({
   rankedOpponentDisplay,
   equippedPiece,
   checkInStatus,
+  isClaimingCheckIn,
+  checkInError,
+  lastClaimedCheckInReward,
   activeHomePopup,
   homePopupQueueLength,
   adWatchPurpose,
   isShopOpen,
+  buyingItemId,
+  shopError,
+  shopNotice,
   isInventoryOpen,
   isProfileOpen,
   isLeaderboardOpen,
+  leaderboardSortBy,
   leaderboardLoading,
   leaderboardError,
   leaderboardTopPlayers,
@@ -245,6 +256,7 @@ export function AppModals({
   onSelectPreferredNameColor,
   onToggleDisableOpponentRgb,
   onCloseProfile,
+  onChangeLeaderboardSort,
   onRefreshLeaderboard,
   onCloseLeaderboard,
   onDismissAppUpdate,
@@ -273,6 +285,7 @@ export function AppModals({
   onConfirmRankedExit,
   onSendQuickChat,
   onCloseQuickChat,
+  onRetrySettleCoins,
   onRestartFromResult,
   onFriendsRematch,
   onFriendsNewRoom,
@@ -288,6 +301,8 @@ export function AppModals({
         checkInNextDay={checkInStatus.nextDayIndex}
         checkInRewardCoins={checkInStatus.rewardCoins}
         checkInWasReset={checkInStatus.wasResetForMissedDay}
+        isClaimingCheckIn={isClaimingCheckIn}
+        checkInError={checkInError}
         onSafetyNetWatchAd={onSafetyNetWatchAd}
         onSafetyNetLater={onSafetyNetLater}
         onVipExtend={onVipExtend}
@@ -321,6 +336,9 @@ export function AppModals({
           hasLegendAccess={legendActive}
           vipActive={vipActive}
           supporterOwned={profile.membership.supporterOwned}
+          buyingItemId={buyingItemId}
+          shopError={shopError}
+          shopNotice={shopNotice}
           onBuyCosmetic={onBuyCosmetic}
           onBuyVip={onVipExtend}
           onBuySupporter={onBuySupporter}
@@ -358,6 +376,7 @@ export function AppModals({
       {/* Leaderboard Global Modal */}
       {isLeaderboardOpen && (
         <LeaderboardModal
+          sortBy={leaderboardSortBy}
           loading={leaderboardLoading}
           error={leaderboardError}
           topPlayers={leaderboardTopPlayers}
@@ -366,6 +385,7 @@ export function AppModals({
           profile={profile}
           rating={economy.rating}
           nowMs={effectiveNowMs}
+          onChangeSortBy={onChangeLeaderboardSort}
           onRefresh={onRefreshLeaderboard}
           onClose={onCloseLeaderboard}
         />
@@ -384,6 +404,9 @@ export function AppModals({
         <EventModal
           vipActive={vipActive}
           checkInStatus={checkInStatus}
+          isClaimingCheckIn={isClaimingCheckIn}
+          checkInError={checkInError}
+          lastClaimedReward={lastClaimedCheckInReward}
           onClaimCheckIn={onClaimDailyCheckIn}
           onClose={onCloseEvent}
         />
@@ -520,6 +543,7 @@ export function AppModals({
             gameMode={gameMode}
             nextFriendsColor={nextFriendsColor}
             rankedSummary={isOnlineMode ? rankedSummary : null}
+            onRetrySettleCoins={onRetrySettleCoins}
             onRestart={onRestartFromResult}
             onFriendsRematch={onFriendsRematch}
             onFriendsNewRoom={onFriendsNewRoom}

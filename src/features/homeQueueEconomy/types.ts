@@ -11,6 +11,8 @@ export type HomePopupType =
 export interface DailyCheckInState {
   lastClaimedWibDate: string | null;
   lastClaimedDay: number; // 0..7
+  lastCheckInAt?: string | null;
+  lastRewardCoins?: number | null;
 }
 
 export interface PersistedAppState {

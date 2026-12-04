@@ -1,6 +1,19 @@
-import { Coins, Crown, Gem, Heart, Lock, PlayCircle, ShoppingBag, X } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Coins,
+  Crown,
+  Gem,
+  Heart,
+  Lock,
+  PlayCircle,
+  ShoppingBag,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
 import { ChessPiece } from '../../components/board/ChessPiece';
+import { getTranslations } from '../../translations';
+import type { AppLanguage } from '../../translations';
 import {
   BOARD_SKINS,
   PIECE_SKINS,
@@ -31,6 +44,10 @@ interface ShopModalProps {
   hasLegendAccess: boolean;
   vipActive: boolean;
   supporterOwned: boolean;
+  buyingItemId?: string | null;
+  shopError?: string | null;
+  shopNotice?: string | null;
+  language?: AppLanguage;
   onBuyCosmetic: (slot: CosmeticSlot, itemId: string) => void;
   onBuyVip: () => void;
   onBuySupporter: () => void;
@@ -63,6 +80,10 @@ export function ShopModal({
   hasLegendAccess,
   vipActive,
   supporterOwned,
+  buyingItemId = null,
+  shopError = null,
+  shopNotice = null,
+  language = 'id',
   onBuyCosmetic,
   onBuyVip,
   onBuySupporter,
@@ -71,19 +92,23 @@ export function ShopModal({
 }: ShopModalProps) {
   const [activeTab, setActiveTab] = useState<ShopCategoryTab>('board');
   const remainingAds = getRemainingShopAds(shopAds, todayWibDate);
+  const t = getTranslations(language).shop;
+  const locale = language === 'en' ? 'en-US' : 'id-ID';
+  const isAnyBuying = buyingItemId !== null;
 
   const renderPriceAction = (params: {
+    itemId: string;
     owned: boolean;
     price: number;
     lockedMessage?: string;
     exclusiveNote?: string;
     onBuy: () => void;
   }) => {
-    const { owned, price, lockedMessage, exclusiveNote, onBuy } = params;
+    const { itemId, owned, price, lockedMessage, exclusiveNote, onBuy } = params;
     if (owned) {
       return (
         <span className="min-h-[32px] px-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-bold text-emerald-300 inline-flex items-center justify-center whitespace-nowrap">
-          Sudah Dimiliki
+          {t.ownedBadge}
         </span>
       );
     }
@@ -106,17 +131,30 @@ export function ShopModal({
     if (shortage > 0) {
       return (
         <span className="min-h-[32px] px-2.5 rounded-lg bg-[#222830] border border-white/12 text-[11px] font-semibold text-[#CBD5E1] inline-flex items-center justify-center whitespace-nowrap font-clock">
-          Butuh {shortage.toLocaleString('id-ID')} koin lagi
+          {t.needMoreCoinsPrefix} {shortage.toLocaleString(locale)} {t.needMoreCoinsSuffix}
         </span>
       );
     }
+
+    const isBuyingThis = buyingItemId === itemId;
     return (
       <button
         type="button"
+        disabled={isAnyBuying}
         onClick={onBuy}
-        className="min-h-[34px] px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-[#14171A] text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-all whitespace-nowrap font-clock"
+        className={`min-h-[34px] px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-[#14171A] text-xs font-bold inline-flex items-center justify-center gap-1 transition-all whitespace-nowrap font-clock ${
+          isAnyBuying
+            ? isBuyingThis
+              ? 'opacity-65 cursor-wait'
+              : 'opacity-50 cursor-not-allowed'
+            : 'cursor-pointer'
+        }`}
       >
-        <span>Beli {price.toLocaleString('id-ID')} 🪙</span>
+        <span>
+          {isBuyingThis
+            ? t.buyingButton
+            : `${t.buyButtonPrefix} ${price.toLocaleString(locale)} 🪙`}
+        </span>
       </button>
     );
   };
@@ -126,7 +164,7 @@ export function ShopModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Shop Kosmetik dan Paket"
+      aria-label={t.modalAria}
     >
       <div className="w-full max-w-[400px] rounded-2xl bg-[#1A1F25] border border-white/12 p-4 shadow-2xl space-y-3 max-h-[90dvh] flex flex-col">
         {/* Header */}
@@ -134,17 +172,17 @@ export function ShopModal({
           <div>
             <h2 className="text-base font-bold text-white flex items-center gap-1.5">
               <ShoppingBag className="w-4 h-4 text-amber-300" aria-hidden="true" />
-              <span>Shop</span>
+              <span>{t.modalTitle}</span>
             </h2>
             <p className="text-[11px] text-[#9AA4B2] font-clock">
-              Saldo Tersedia: {balance.toLocaleString('id-ID')} 🪙
+              {t.availableBalanceLabel} {balance.toLocaleString(locale)} 🪙
               {lockedAmount > 0 && ` · 🔒 ${lockedAmount}`}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup shop"
+            aria-label={t.closeAria}
             className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-[#252B33] hover:bg-[#2F3742] text-[#D0D7E0] cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
@@ -155,7 +193,7 @@ export function ShopModal({
         <div
           className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#13171C] border border-white/8 shrink-0"
           role="tablist"
-          aria-label="Kategori Shop"
+          aria-label={t.tabsLabel}
         >
           {SHOP_TABS.map((tab) => {
             const active = activeTab === tab.id;
@@ -172,11 +210,31 @@ export function ShopModal({
                     : 'text-[#9AA4B2] hover:text-white'
                 }`}
               >
-                {tab.label}
+                {t.tabs[tab.id]}
               </button>
             );
           })}
         </div>
+
+        {shopError && (
+          <div
+            role="alert"
+            className="px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-400/35 text-[11px] text-rose-200 flex items-center gap-2 shrink-0"
+          >
+            <AlertCircle className="w-3.5 h-3.5 text-rose-300 shrink-0" aria-hidden="true" />
+            <span>{shopError}</span>
+          </div>
+        )}
+
+        {!shopError && shopNotice && (
+          <div
+            role="status"
+            className="px-3 py-2 rounded-xl bg-emerald-500/12 border border-emerald-400/35 text-[11px] text-emerald-200 flex items-center gap-2 shrink-0"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+            <span>{shopNotice}</span>
+          </div>
+        )}
 
         {/* Scrollable Catalog */}
         <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
@@ -191,9 +249,9 @@ export function ShopModal({
               );
               const exclusiveNote =
                 board.exclusiveKind === 'vip' && !owned
-                  ? 'Khusus VIP 💎 Aktif'
+                  ? t.exclusiveVip
                   : board.exclusiveKind === 'supporter' && !owned
-                  ? 'Khusus Supporter 💜'
+                  ? t.exclusiveSupporter
                   : undefined;
 
               return (
@@ -224,6 +282,7 @@ export function ShopModal({
                   </div>
                   <div className="flex justify-end">
                     {renderPriceAction({
+                      itemId: board.id,
                       owned,
                       price: board.priceCoins,
                       exclusiveNote,
@@ -269,6 +328,7 @@ export function ShopModal({
                   </div>
                   <div className="flex justify-end">
                     {renderPriceAction({
+                      itemId: piece.id,
                       owned,
                       price: piece.priceCoins,
                       onBuy: () => onBuyCosmetic('piece', piece.id),
@@ -289,11 +349,11 @@ export function ShopModal({
               );
               const exclusiveNote =
                 theme.exclusiveKind === 'supporter' && !owned
-                  ? 'Khusus Supporter 💜'
+                  ? t.exclusiveSupporter
                   : undefined;
               const lockedMessage =
                 theme.requiresLegend && !hasLegendAccess && !owned
-                  ? 'Butuh LEGEND: Rating 2700 / Streak 50x Ranked'
+                  ? t.legendLocked
                   : undefined;
 
               return (
@@ -322,6 +382,7 @@ export function ShopModal({
                   </div>
                   <div className="flex justify-end">
                     {renderPriceAction({
+                      itemId: theme.id,
                       owned,
                       price: theme.priceCoins,
                       exclusiveNote,
@@ -405,7 +466,7 @@ export function ShopModal({
                       {item.description}
                     </p>
                     <p className="text-xs font-clock text-amber-300 mt-1.5">
-                      Kuota hari ini: {remainingAds}/{item.maxPerDay} tersisa · Reset 00:00 WIB
+                      {t.adQuotaPrefix} {remainingAds}/{item.maxPerDay} {t.adQuotaSuffix}
                     </p>
                   </div>
                   <button
@@ -430,7 +491,13 @@ export function ShopModal({
             </div>
           )}
         </div>
+
+        {/* Minimalist Footer Copyright */}
+        <div className="pt-2 border-t border-white/8 text-center text-[10px] text-[#7D8794] shrink-0">
+          {t.copyright}
+        </div>
       </div>
     </div>
   );
 }
+

@@ -48,6 +48,7 @@ export interface PlayerRow {
   player_id: string;
   username: string;
   rating: number;
+  coins?: number;
   wins: number;
   losses: number;
   draws: number;
@@ -56,6 +57,21 @@ export interface PlayerRow {
   active_title: string;
   legend_permanent: boolean;
   updated_at?: string;
+}
+
+export type LeaderboardSortBy = 'rating' | 'coins';
+
+export interface LeaderboardEntryRow {
+  rank: number;
+  player_id: string;
+  username: string;
+  rating: number;
+  coins: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  active_title: string;
+  is_current_user: boolean;
 }
 
 export type QueueMode = 'casual' | 'ranked';

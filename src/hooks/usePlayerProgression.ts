@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PlayerEconomyState } from '../engine/economyRating';
 import {
   SAFETY_NET_REWARD_COINS,
@@ -20,19 +20,28 @@ import type { ProfileProgressionState } from '../features/profileProgression';
 import {
   SUPPORTER_BONUS_COINS,
   VIP_BONUS_COINS,
-  buyCosmeticItem,
   claimShopAdReward,
   computeVipExtensionExpiry,
   equipCosmeticItem,
+  findCosmeticItemById,
   getEffectiveEquippedBoard,
   getEffectiveEquippedPiece,
   getEffectiveEquippedTheme,
+  isCosmeticOwned,
+  unlockOwnedItemsInInventory,
 } from '../features/shopInventory';
 import type { CosmeticSlot, InventoryState, ShopAdsState } from '../features/shopInventory';
-import { checkAppReleaseUpdate, syncPlayerToSupabase } from '../lib/supabaseService';
+import {
+  buyShopItem,
+  checkAppReleaseUpdate,
+  claimCheckInReward,
+  syncPlayerProfile,
+} from '../lib/supabaseService';
 import type { AppUpdateInfo } from '../lib/supabaseService';
+import { getTranslations } from '../translations';
+import type { AppLanguage } from '../translations';
 
-export function usePlayerProgression() {
+export function usePlayerProgression(language: AppLanguage = 'id') {
   const [initialSaved] = useState(() => loadPersistedAppState());
   const [clockNowMs, setClockNowMs] = useState(() => Date.now());
 
@@ -46,6 +55,13 @@ export function usePlayerProgression() {
 
   const [dismissedSafetyNetThisVisit, setDismissedSafetyNetThisVisit] = useState(false);
   const [dismissedCheckInThisVisit, setDismissedCheckInThisVisit] = useState(false);
+  const [isClaimingCheckIn, setIsClaimingCheckIn] = useState(false);
+  const [checkInError, setCheckInError] = useState<string | null>(null);
+  const [lastClaimedCheckInReward, setLastClaimedCheckInReward] = useState<number | null>(null);
+  const [buyingItemId, setBuyingItemId] = useState<string | null>(null);
+  const buyingItemRef = useRef(false);
+  const [shopError, setShopError] = useState<string | null>(null);
+  const [shopNotice, setShopNotice] = useState<string | null>(null);
   const [adWatchPurpose, setAdWatchPurpose] = useState<SimulatedAdPurpose | null>(null);
   const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateInfo | null>(null);
 
@@ -124,9 +140,11 @@ export function usePlayerProgression() {
     });
   }, [economy, profile, inventory, shopAds, checkIn, welcomeClaimed, wniChatEnabled]);
 
+  const didMountSyncRef = useRef(false);
+
   // Startup: sync player profile to Supabase (when online) & check APK Auto-Update
   useEffect(() => {
-    void syncPlayerToSupabase(initialSaved.profile, initialSaved.economy.rating);
+    void syncPlayerProfile(initialSaved.profile, initialSaved.economy.rating);
     void checkAppReleaseUpdate().then((update) => {
       if (update) {
         setAppUpdateInfo(update);
@@ -134,22 +152,94 @@ export function usePlayerProgression() {
     });
   }, [initialSaved.profile, initialSaved.economy.rating]);
 
+  // Keep player username/title synced to Supabase when profile or rating changes
+  useEffect(() => {
+    if (!didMountSyncRef.current) {
+      didMountSyncRef.current = true;
+      return;
+    }
+    void syncPlayerProfile(profile, economy.rating);
+  }, [profile, economy.rating]);
+
+  const clearShopFeedback = useCallback(() => {
+    setShopError(null);
+    setShopNotice(null);
+  }, []);
+
   const handleBuyCosmetic = useCallback(
-    (slot: CosmeticSlot, itemId: string) => {
-      const res = buyCosmeticItem({
-        inventory,
-        balance: economy.balance,
-        slot,
-        itemId,
-        hasLegendAccess: legendActive,
-        vipActive,
-        supporterOwned: profile.membership.supporterOwned,
-      });
-      if (!res.ok) return;
-      setInventory(res.inventory);
-      setEconomy((prev) => ({ ...prev, balance: res.balance }));
+    async (slot: CosmeticSlot, itemId: string) => {
+      if (buyingItemRef.current) return;
+      if (
+        isCosmeticOwned(
+          inventory,
+          slot,
+          itemId,
+          vipActive,
+          profile.membership.supporterOwned
+        )
+      ) {
+        return;
+      }
+
+      const meta = findCosmeticItemById(itemId);
+      const shopT = getTranslations(language).shop;
+      if (!meta || meta.slot !== slot || meta.isActive === false) {
+        setShopError(shopT.errors.itemUnavailable);
+        setShopNotice(null);
+        return;
+      }
+      if (meta.exclusiveKind || (meta.requiresLegend && !legendActive)) {
+        return;
+      }
+
+      buyingItemRef.current = true;
+      setBuyingItemId(itemId);
+      setShopError(null);
+      setShopNotice(null);
+
+      try {
+        const res = await buyShopItem({
+          profile,
+          rating: economy.rating,
+          itemId,
+          language,
+        });
+
+        if (!res.ok || typeof res.coins !== 'number') {
+          setShopError(res.error ?? shopT.errors.generic);
+          return;
+        }
+
+        const serverCoins = res.coins;
+        const purchasedId = res.itemId ?? itemId;
+        const itemsToUnlock =
+          res.ownedSkins && res.ownedSkins.length > 0
+            ? [...res.ownedSkins, purchasedId]
+            : [purchasedId];
+
+        setInventory((prev) => unlockOwnedItemsInInventory(prev, itemsToUnlock));
+        setEconomy((prev) => ({
+          ...prev,
+          balance: serverCoins,
+        }));
+        setShopNotice(
+          res.alreadyOwned
+            ? shopT.alreadyOwnedNotice
+            : `${shopT.purchaseSuccessPrefix} ${meta.name}!`
+        );
+      } finally {
+        buyingItemRef.current = false;
+        setBuyingItemId(null);
+      }
     },
-    [inventory, economy.balance, legendActive, vipActive, profile.membership.supporterOwned]
+    [
+      inventory,
+      vipActive,
+      profile,
+      economy.rating,
+      legendActive,
+      language,
+    ]
   );
 
   const handleEquipCosmetic = useCallback(
@@ -220,16 +310,50 @@ export function usePlayerProgression() {
     }));
   }, []);
 
-  const handleClaimDailyCheckIn = useCallback(() => {
-    if (!checkInStatus.canClaimToday) return;
+  const clearCheckInError = useCallback(() => {
+    setCheckInError(null);
+  }, []);
+
+  const handleClaimDailyCheckIn = useCallback(async () => {
+    if (isClaimingCheckIn || !checkInStatus.canClaimToday) return;
+
+    setIsClaimingCheckIn(true);
+    setCheckInError(null);
+
+    const res = await claimCheckInReward({
+      profile,
+      rating: economy.rating,
+      language,
+    });
+
+    setIsClaimingCheckIn(false);
+
+    if (!res.ok || typeof res.coins !== 'number') {
+      setCheckInError(
+        res.error ?? getTranslations(language).checkIn.errors.generic
+      );
+      return;
+    }
+
+    const serverCoins = res.coins;
+    const parsedClaimedMs = res.claimedAt ? Date.parse(res.claimedAt) : NaN;
+    const claimedTimestampMs = Number.isFinite(parsedClaimedMs)
+      ? parsedClaimedMs
+      : Date.now();
+    const claimedWibDate = getWibDateKey(claimedTimestampMs);
+    const claimedAtIso = res.claimedAt ?? new Date(claimedTimestampMs).toISOString();
+
     setEconomy((prev) => ({
       ...prev,
-      balance: prev.balance + checkInStatus.rewardCoins,
+      balance: serverCoins,
     }));
     setCheckIn({
-      lastClaimedWibDate: todayWibDate,
-      lastClaimedDay: checkInStatus.nextDayIndex,
+      lastClaimedWibDate: claimedWibDate,
+      lastClaimedDay: res.day ?? checkInStatus.nextDayIndex,
+      lastCheckInAt: claimedAtIso,
+      lastRewardCoins: res.reward ?? null,
     });
+    setLastClaimedCheckInReward(res.reward ?? null);
     setProfile((prev) => ({
       ...prev,
       stats: {
@@ -238,11 +362,19 @@ export function usePlayerProgression() {
       },
     }));
     setDismissedCheckInThisVisit(false);
-  }, [checkInStatus, todayWibDate]);
+  }, [
+    isClaimingCheckIn,
+    checkInStatus.canClaimToday,
+    checkInStatus.nextDayIndex,
+    profile,
+    economy.rating,
+    language,
+  ]);
 
   const resetHomeVisitNotices = useCallback(() => {
     setDismissedSafetyNetThisVisit(false);
     setDismissedCheckInThisVisit(false);
+    setCheckInError(null);
   }, []);
 
   return {
@@ -263,6 +395,14 @@ export function usePlayerProgression() {
     equippedPiece,
     equippedTheme,
     checkInStatus,
+    isClaimingCheckIn,
+    checkInError,
+    lastClaimedCheckInReward,
+    clearCheckInError,
+    buyingItemId,
+    shopError,
+    shopNotice,
+    clearShopFeedback,
     homePopupQueue,
     adWatchPurpose,
     setAdWatchPurpose,

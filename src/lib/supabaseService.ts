@@ -5,6 +5,13 @@ import type { Color, Square, TimeControlId } from '../engine/rules';
 import { START_FEN } from '../engine/rules';
 import { getEffectiveActiveTitle } from '../features/profileProgression';
 import type { ProfileProgressionState } from '../features/profileProgression';
+import { getTranslations } from '../translations';
+import type {
+  AppLanguage,
+  CheckInTranslations,
+  MatchResultTranslations,
+  ShopTranslations,
+} from '../translations';
 import {
   APP_VERSION_CODE,
   isSupabaseAvailable,
@@ -13,6 +20,8 @@ import {
 import type {
   AppReleaseRow,
   LastMovePayload,
+  LeaderboardEntryRow,
+  LeaderboardSortBy,
   MatchmakingQueueRow,
   OnlineMatchRow,
   PlayerRow,
@@ -93,15 +102,34 @@ async function upsertPlayerWithError(
     }
 
     lastSyncedProfileSignature = syncSignature;
+    const rawPlayer = data ? (data as PlayerRow) : undefined;
+    const player: PlayerRow | undefined = rawPlayer
+      ? {
+          ...rawPlayer,
+          ...(typeof rawPlayer.coins === 'number' && Number.isFinite(rawPlayer.coins)
+            ? { coins: rawPlayer.coins }
+            : {}),
+        }
+      : undefined;
+
     return {
       ok: true,
-      player: (data ?? undefined) as PlayerRow | undefined,
+      player,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error('[Supabase:rpc.sync_player_profile]', msg, err);
     return { ok: false, error: msg };
   }
+}
+
+export async function syncPlayerProfile(
+  profile: ProfileProgressionState,
+  rating: number,
+  options?: { force?: boolean }
+): Promise<PlayerRow | null> {
+  const res = await upsertPlayerWithError(profile, rating, options);
+  return res.player ?? null;
 }
 
 export async function syncPlayerToSupabase(
@@ -139,83 +167,557 @@ export interface LeaderboardResponse {
   ok: boolean;
   offlineOrUnconfigured?: boolean;
   error?: string;
-  topPlayers: PlayerRow[];
-  currentPlayerEntry: PlayerRow | null;
+  topPlayers: LeaderboardEntryRow[];
+  currentPlayerEntry: LeaderboardEntryRow | null;
   currentPlayerRank: number | null;
 }
 
-export async function fetchLeaderboardData(
-  currentPlayerId: string
-): Promise<LeaderboardResponse> {
+export async function fetchLeaderboardData(params: {
+  sortBy: LeaderboardSortBy;
+  currentPlayerId: string;
+  limit?: number;
+  language?: AppLanguage;
+}): Promise<LeaderboardResponse> {
+  const t = getTranslations(params.language).leaderboard;
+
   if (!isSupabaseAvailable() || !supabase) {
     return {
       ok: false,
       offlineOrUnconfigured: true,
-      error: 'Leaderboard membutuhkan koneksi internet dan konfigurasi Supabase aktif.',
+      error: t.offlineError,
       topPlayers: [],
       currentPlayerEntry: null,
       currentPlayerRank: null,
     };
   }
 
+  const limit = params.limit ?? 50;
+
   try {
-    const { data, error } = await supabase
-      .from('players')
-      .select('*')
-      .order('rating', { ascending: false })
-      .order('wins', { ascending: false })
-      .limit(50);
+    const { data, error } = await supabase.rpc('get_leaderboard', {
+      p_sort_by: params.sortBy,
+      p_limit: limit,
+      p_player_id: params.currentPlayerId,
+    });
 
     if (error) {
-      console.error('[Supabase:players.leaderboard]', error.message, error);
+      console.error('[Supabase:rpc.get_leaderboard]', error.message, error);
       return {
         ok: false,
-        error: `Gagal memuat Leaderboard: ${error.message}`,
+        error: `${t.loadErrorPrefix}: ${error.message}`,
         topPlayers: [],
         currentPlayerEntry: null,
         currentPlayerRank: null,
       };
     }
 
-    const topPlayers = (data ?? []) as PlayerRow[];
-    const idxInTop = topPlayers.findIndex((p) => p.player_id === currentPlayerId);
-    if (idxInTop !== -1) {
-      return {
-        ok: true,
-        topPlayers,
-        currentPlayerEntry: topPlayers[idxInTop],
-        currentPlayerRank: idxInTop + 1,
-      };
-    }
-
-    const myRow = await fetchPlayerById(currentPlayerId);
-    let rank: number | null = null;
-    if (myRow) {
-      const { count, error: countErr } = await supabase
-        .from('players')
-        .select('player_id', { count: 'exact', head: true })
-        .gt('rating', myRow.rating);
-      if (countErr) {
-        console.error('[Supabase:players.rankCount]', countErr.message, countErr);
-      }
-      rank = (count ?? 50) + 1;
-    }
+    const rows = (Array.isArray(data) ? data : []) as LeaderboardEntryRow[];
+    const topPlayers = rows.filter((row) => row.rank <= limit).slice(0, limit);
+    const currentPlayerEntry =
+      rows.find(
+        (row) => row.is_current_user || row.player_id === params.currentPlayerId
+      ) ?? null;
 
     return {
       ok: true,
       topPlayers,
-      currentPlayerEntry: myRow,
-      currentPlayerRank: rank,
+      currentPlayerEntry,
+      currentPlayerRank: currentPlayerEntry ? currentPlayerEntry.rank : null,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error('[Supabase:players.leaderboard]', msg, err);
+    console.error('[Supabase:rpc.get_leaderboard]', msg, err);
     return {
       ok: false,
-      error: `Terjadi gangguan jaringan saat memuat Leaderboard: ${msg}`,
+      error: `${t.networkErrorPrefix}: ${msg}`,
       topPlayers: [],
       currentPlayerEntry: null,
       currentPlayerRank: null,
+    };
+  }
+}
+
+export type ClaimCheckInErrorCode =
+  | 'cooldown_24h'
+  | 'not_eligible'
+  | 'offline'
+  | 'unknown';
+
+export interface ClaimCheckInResponse {
+  ok: boolean;
+  offlineOrUnconfigured?: boolean;
+  error?: string;
+  errorCode?: ClaimCheckInErrorCode;
+  coins?: number;
+  reward?: number;
+  claimedAt?: string;
+  day?: number;
+}
+
+interface RawClaimCheckInRow {
+  ok?: boolean;
+  success?: boolean;
+  error?: string;
+  message?: string;
+  coins?: number;
+  reward?: number;
+  reward_coins?: number;
+  claimed_at?: string;
+  last_checkin_at?: string;
+  day?: number;
+  checkin_day?: number;
+}
+
+function classifyCheckInError(
+  rawMessage: string,
+  t: CheckInTranslations
+): { errorCode: ClaimCheckInErrorCode; error: string } {
+  const msg = rawMessage.trim();
+  if (
+    /24\s*(jam|hours?|hrs?)|cooldown|belum\s*24|wait|tunggu|terlalu\s*cepat|too\s*soon|not\s*yet/i.test(
+      msg
+    )
+  ) {
+    return { errorCode: 'cooldown_24h', error: t.errors.cooldown24h };
+  }
+  if (
+    /already\s*claim|sudah\s*(di)?(klaim|ambil)|not\s*eligib|tidak\s*memenuhi\s*syarat|belum\s*memenuhi\s*syarat|ineligib/i.test(
+      msg
+    )
+  ) {
+    return { errorCode: 'not_eligible', error: t.errors.notEligible };
+  }
+  return { errorCode: 'unknown', error: t.errors.generic };
+}
+
+export async function claimCheckInReward(params: {
+  profile: ProfileProgressionState;
+  rating: number;
+  language?: AppLanguage;
+}): Promise<ClaimCheckInResponse> {
+  const t = getTranslations(params.language).checkIn;
+
+  if (!isSupabaseAvailable() || !supabase) {
+    return {
+      ok: false,
+      offlineOrUnconfigured: true,
+      errorCode: 'offline',
+      error: t.errors.offline,
+    };
+  }
+
+  try {
+    if (hasUnsyncedProfileChanges(params.profile, params.rating)) {
+      await syncPlayerProfile(params.profile, params.rating);
+    }
+
+    const { data, error } = await supabase.rpc('claim_checkin', {
+      p_player_id: params.profile.playerId,
+    });
+
+    if (error) {
+      console.error('[Supabase:rpc.claim_checkin]', error.message, error);
+      const classified = classifyCheckInError(error.message ?? '', t);
+      return {
+        ok: false,
+        errorCode: classified.errorCode,
+        error: classified.error,
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | RawClaimCheckInRow
+      | null
+      | undefined;
+
+    if (!row) {
+      return {
+        ok: false,
+        errorCode: 'unknown',
+        error: t.errors.generic,
+      };
+    }
+
+    if (row.ok === false || row.success === false) {
+      const classified = classifyCheckInError(
+        row.error ?? row.message ?? '',
+        t
+      );
+      return {
+        ok: false,
+        errorCode: classified.errorCode,
+        error: classified.error,
+      };
+    }
+
+    const coins =
+      typeof row.coins === 'number' && Number.isFinite(row.coins)
+        ? Math.max(0, Math.floor(row.coins))
+        : undefined;
+    const rawReward =
+      typeof row.reward === 'number' && Number.isFinite(row.reward)
+        ? row.reward
+        : row.reward_coins;
+    const reward =
+      typeof rawReward === 'number' && Number.isFinite(rawReward)
+        ? Math.max(0, Math.floor(rawReward))
+        : undefined;
+    const claimedAt =
+      typeof row.claimed_at === 'string' && row.claimed_at.trim().length > 0
+        ? row.claimed_at
+        : typeof row.last_checkin_at === 'string' &&
+          row.last_checkin_at.trim().length > 0
+        ? row.last_checkin_at
+        : undefined;
+    const rawDay =
+      typeof row.day === 'number' && Number.isFinite(row.day)
+        ? row.day
+        : row.checkin_day;
+    const day =
+      typeof rawDay === 'number' && Number.isFinite(rawDay)
+        ? Math.max(1, Math.min(7, Math.floor(rawDay)))
+        : undefined;
+
+    if (coins === undefined) {
+      return {
+        ok: false,
+        errorCode: 'unknown',
+        error: t.errors.generic,
+      };
+    }
+
+    return {
+      ok: true,
+      coins,
+      reward: reward ?? 0,
+      claimedAt: claimedAt ?? new Date().toISOString(),
+      day,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[Supabase:rpc.claim_checkin]', msg, err);
+    const classified = classifyCheckInError(msg, t);
+    return {
+      ok: false,
+      errorCode: classified.errorCode,
+      error: classified.error,
+    };
+  }
+}
+
+export type BuyItemErrorCode =
+  | 'insufficient_coins'
+  | 'item_unavailable'
+  | 'offline'
+  | 'unknown';
+
+export interface BuyItemResponse {
+  ok: boolean;
+  offlineOrUnconfigured?: boolean;
+  error?: string;
+  errorCode?: BuyItemErrorCode;
+  coins?: number;
+  itemId?: string;
+  alreadyOwned?: boolean;
+  ownedSkins?: string[];
+}
+
+interface RawBuyItemRow {
+  ok?: boolean;
+  success?: boolean;
+  error?: string;
+  message?: string;
+  coins?: number;
+  item_id?: string;
+  already_owned?: boolean;
+  owned_skins?: unknown;
+}
+
+function classifyBuyItemError(
+  rawMessage: string,
+  t: ShopTranslations
+): { errorCode: BuyItemErrorCode; error: string } {
+  const msg = rawMessage.trim();
+  if (
+    /insufficient|not\s*enough|balance\s*too\s*low|koin\s*tidak\s*cukup|saldo\s*tidak\s*cukup|kurang/i.test(
+      msg
+    )
+  ) {
+    return { errorCode: 'insufficient_coins', error: t.errors.insufficientCoins };
+  }
+  if (
+    /not\s*found|unavailable|inactive|disabled|not\s*for\s*sale|invalid\s*item|unknown\s*item|tidak\s*(tersedia|ditemukan|aktif)/i.test(
+      msg
+    )
+  ) {
+    return { errorCode: 'item_unavailable', error: t.errors.itemUnavailable };
+  }
+  if (/failed\s*to\s*fetch|network\s*error|offline|timeout/i.test(msg)) {
+    return { errorCode: 'offline', error: t.errors.offline };
+  }
+  return { errorCode: 'unknown', error: t.errors.generic };
+}
+
+export async function buyShopItem(params: {
+  profile: ProfileProgressionState;
+  rating: number;
+  itemId: string;
+  language?: AppLanguage;
+}): Promise<BuyItemResponse> {
+  const t = getTranslations(params.language).shop;
+
+  if (!isSupabaseAvailable() || !supabase) {
+    return {
+      ok: false,
+      offlineOrUnconfigured: true,
+      errorCode: 'offline',
+      error: t.errors.offline,
+    };
+  }
+
+  try {
+    if (hasUnsyncedProfileChanges(params.profile, params.rating)) {
+      await syncPlayerProfile(params.profile, params.rating);
+    }
+
+    const { data, error } = await supabase.rpc('buy_item', {
+      p_player_id: params.profile.playerId,
+      p_item_id: params.itemId,
+    });
+
+    if (error) {
+      console.error('[Supabase:rpc.buy_item]', error.message, error);
+      const classified = classifyBuyItemError(error.message ?? '', t);
+      return {
+        ok: false,
+        errorCode: classified.errorCode,
+        error: classified.error,
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | RawBuyItemRow
+      | null
+      | undefined;
+
+    if (!row) {
+      return {
+        ok: false,
+        errorCode: 'unknown',
+        error: t.errors.generic,
+      };
+    }
+
+    if (row.ok === false || row.success === false) {
+      const classified = classifyBuyItemError(
+        row.error ?? row.message ?? '',
+        t
+      );
+      return {
+        ok: false,
+        errorCode: classified.errorCode,
+        error: classified.error,
+      };
+    }
+
+    const coins =
+      typeof row.coins === 'number' && Number.isFinite(row.coins)
+        ? Math.max(0, Math.floor(row.coins))
+        : undefined;
+    const itemId =
+      typeof row.item_id === 'string' && row.item_id.trim().length > 0
+        ? row.item_id.trim()
+        : params.itemId;
+    const alreadyOwned = Boolean(row.already_owned);
+    const ownedSkins = Array.isArray(row.owned_skins)
+      ? row.owned_skins.filter(
+          (entry): entry is string =>
+            typeof entry === 'string' && entry.trim().length > 0
+        )
+      : undefined;
+
+    if (coins === undefined) {
+      return {
+        ok: false,
+        errorCode: 'unknown',
+        error: t.errors.generic,
+      };
+    }
+
+    return {
+      ok: true,
+      coins,
+      itemId,
+      alreadyOwned,
+      ownedSkins,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[Supabase:rpc.buy_item]', msg, err);
+    const classified = classifyBuyItemError(msg, t);
+    return {
+      ok: false,
+      errorCode: classified.errorCode,
+      error: classified.error,
+    };
+  }
+}
+
+export type SettleMatchOutcome = 'win' | 'draw' | 'loss';
+
+export type SettleMatchCoinsErrorCode =
+  | 'offline'
+  | 'not_eligible'
+  | 'unknown';
+
+export interface SettleMatchCoinsResponse {
+  ok: boolean;
+  offlineOrUnconfigured?: boolean;
+  error?: string;
+  errorCode?: SettleMatchCoinsErrorCode;
+  coins?: number;
+  reward?: number;
+  alreadyClaimed?: boolean;
+}
+
+interface RawSettleMatchCoinsRow {
+  ok?: boolean;
+  success?: boolean;
+  error?: string;
+  message?: string;
+  coins?: number;
+  reward?: number;
+  reward_coins?: number;
+  already_claimed?: boolean;
+}
+
+function classifySettleMatchError(
+  rawMessage: string,
+  t: MatchResultTranslations
+): { errorCode: SettleMatchCoinsErrorCode; error: string } {
+  const msg = rawMessage.trim();
+  if (/failed\s*to\s*fetch|network\s*error|offline|timeout/i.test(msg)) {
+    return { errorCode: 'offline', error: t.errors.offline };
+  }
+  if (
+    /not\s*eligib|tidak\s*memenuhi\s*syarat|invalid\s*(outcome|match)|match\s*not\s*found|not\s*a\s*participant|bukan\s*peserta/i.test(
+      msg
+    )
+  ) {
+    return { errorCode: 'not_eligible', error: t.errors.notEligible };
+  }
+  return { errorCode: 'unknown', error: t.errors.generic };
+}
+
+export async function settleMatchCoins(params: {
+  profile: ProfileProgressionState;
+  rating: number;
+  matchId: string;
+  outcome: SettleMatchOutcome;
+  language?: AppLanguage;
+}): Promise<SettleMatchCoinsResponse> {
+  const t = getTranslations(params.language).matchResult;
+
+  if (!isSupabaseAvailable() || !supabase) {
+    return {
+      ok: false,
+      offlineOrUnconfigured: true,
+      errorCode: 'offline',
+      error: t.errors.offline,
+    };
+  }
+
+  const trimmedMatchId = params.matchId.trim();
+  if (!trimmedMatchId) {
+    return {
+      ok: false,
+      errorCode: 'not_eligible',
+      error: t.errors.notEligible,
+    };
+  }
+
+  try {
+    if (hasUnsyncedProfileChanges(params.profile, params.rating)) {
+      await syncPlayerProfile(params.profile, params.rating);
+    }
+
+    const { data, error } = await supabase.rpc('settle_match_coins', {
+      p_player_id: params.profile.playerId,
+      p_match_id: trimmedMatchId,
+      p_outcome: params.outcome,
+    });
+
+    if (error) {
+      console.error('[Supabase:rpc.settle_match_coins]', error.message, error);
+      const classified = classifySettleMatchError(error.message ?? '', t);
+      return {
+        ok: false,
+        errorCode: classified.errorCode,
+        error: classified.error,
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | RawSettleMatchCoinsRow
+      | null
+      | undefined;
+
+    if (!row) {
+      return {
+        ok: false,
+        errorCode: 'unknown',
+        error: t.errors.generic,
+      };
+    }
+
+    if (row.ok === false || row.success === false) {
+      const classified = classifySettleMatchError(
+        row.error ?? row.message ?? '',
+        t
+      );
+      return {
+        ok: false,
+        errorCode: classified.errorCode,
+        error: classified.error,
+      };
+    }
+
+    const coins =
+      typeof row.coins === 'number' && Number.isFinite(row.coins)
+        ? Math.max(0, Math.floor(row.coins))
+        : undefined;
+    const rawReward =
+      typeof row.reward === 'number' && Number.isFinite(row.reward)
+        ? row.reward
+        : row.reward_coins;
+    const reward =
+      typeof rawReward === 'number' && Number.isFinite(rawReward)
+        ? Math.max(0, Math.floor(rawReward))
+        : 0;
+    const alreadyClaimed = Boolean(row.already_claimed);
+
+    if (coins === undefined) {
+      return {
+        ok: false,
+        errorCode: 'unknown',
+        error: t.errors.generic,
+      };
+    }
+
+    return {
+      ok: true,
+      coins,
+      reward,
+      alreadyClaimed,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[Supabase:rpc.settle_match_coins]', msg, err);
+    const classified = classifySettleMatchError(msg, t);
+    return {
+      ok: false,
+      errorCode: classified.errorCode,
+      error: classified.error,
     };
   }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GameArenaView } from './components/game/GameArenaView';
 import { AppModals } from './components/modals/AppModals';
+import type { OnlineMatchSummary } from './components/modals/GameResultModal';
 import { BOT_PROFILES, moveToUci } from './engine/ai';
 import type { BotLevel, GameMode, OnlineMatchMode } from './engine/ai';
 import {
@@ -9,13 +10,14 @@ import {
 } from './engine/disconnectTimer';
 import type { DisconnectManagerState } from './engine/disconnectTimer';
 import {
+  calculateNextRating,
+  calculateRankedPayout,
   canAffordRankedStake,
   lockStakeBalance,
   releaseLockedStakeOnCancel,
   settleOnlineMatchEconomy,
 } from './engine/economyRating';
 import type {
-  RankedPayoutBreakdown,
   RankedStake,
   RankedTimeControlId,
 } from './engine/economyRating';
@@ -96,11 +98,13 @@ import {
   pushOnlineMatchMove,
   rematchFriendOnlineRoom,
   searchOrJoinOnlineMatch,
+  settleMatchCoins,
   subscribeToMatchmakingQueue,
-  syncPlayerToSupabase,
+  syncPlayerProfile,
   updateFriendRoomTimeControl,
 } from './lib/supabaseService';
-import type { OnlineBroadcastEvent } from './lib/supabaseService';
+import type { OnlineBroadcastEvent, SettleMatchOutcome } from './lib/supabaseService';
+import { getTranslations } from './translations';
 import { playChessSound } from './utils/sound';
 
 interface ResetMatchConfig {
@@ -110,6 +114,13 @@ interface ResetMatchConfig {
   timeMode?: TimeControlId;
   easyAutoPromoteQueen?: boolean;
   wniChatEnabled?: boolean;
+}
+
+function generateUniqueMatchSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `match_${crypto.randomUUID()}`;
+  }
+  return `match_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export default function App() {
@@ -138,6 +149,14 @@ export default function App() {
     equippedPiece,
     equippedTheme,
     checkInStatus,
+    isClaimingCheckIn,
+    checkInError,
+    lastClaimedCheckInReward,
+    clearCheckInError,
+    buyingItemId,
+    shopError,
+    shopNotice,
+    clearShopFeedback,
     homePopupQueue,
     adWatchPurpose,
     setAdWatchPurpose,
@@ -159,6 +178,7 @@ export default function App() {
   const {
     isLeaderboardOpen,
     setIsLeaderboardOpen,
+    leaderboardSortBy,
     leaderboardLoading,
     leaderboardError,
     leaderboardTopPlayers,
@@ -166,6 +186,7 @@ export default function App() {
     leaderboardSelfRank,
     handleLoadLeaderboard,
     handleOpenLeaderboard,
+    handleChangeLeaderboardSort,
   } = useLeaderboard(profile, economy.rating);
 
   // Mode & AI configuration (Tahap 3)
@@ -200,6 +221,9 @@ export default function App() {
   const [isFriendsBusy, setIsFriendsBusy] = useState(false);
   const [friendsNotice, setFriendsNotice] = useState<string | null>(null);
 
+  const [matchSessionId, setMatchSessionId] = useState<string>(() =>
+    generateUniqueMatchSessionId()
+  );
   const [onlineMatchId, setOnlineMatchId] = useState<string | null>(null);
   const [onlineMatchRow, setOnlineMatchRow] = useState<OnlineMatchRow | null>(null);
   const [friendOpponentMeta, setFriendOpponentMeta] = useState<{
@@ -213,17 +237,16 @@ export default function App() {
   );
   const [isOnlineModeSelectOpen, setIsOnlineModeSelectOpen] = useState(false);
   const [isMatchmakingOpen, setIsMatchmakingOpen] = useState(false);
-  const [rankedSummary, setRankedSummary] = useState<{
-    mode: OnlineMatchMode;
-    breakdown: RankedPayoutBreakdown;
-    newRating: number;
-    newBalance: number;
-  } | null>(null);
+  const [rankedSummary, setRankedSummary] = useState<OnlineMatchSummary | null>(null);
   const [isRankedExitConfirmOpen, setIsRankedExitConfirmOpen] = useState(false);
 
   // Shared refs for async callbacks, Realtime listeners, and clock ticks
   const rankedSettledRef = useRef(false);
   const nonRankedSettledRef = useRef(false);
+  const matchSessionIdRef = useRef(matchSessionId);
+  matchSessionIdRef.current = matchSessionId;
+  const settledCoinMatchIdsRef = useRef<Set<string>>(new Set());
+  const settlingCoinMatchIdRef = useRef<string | null>(null);
   const opponentLastSeenLocalMsRef = useRef<number>(Date.now());
   const prevOpponentServerSeenRef = useRef<string | null>(null);
   const matchBroadcastRef = useRef<((event: OnlineBroadcastEvent) => void) | null>(null);
@@ -494,6 +517,10 @@ export default function App() {
       resetQuickChat();
       resetAiAndWniState();
 
+      const nextSessionId = generateUniqueMatchSessionId();
+      setMatchSessionId(nextSessionId);
+      matchSessionIdRef.current = nextSessionId;
+
       nonRankedSettledRef.current = false;
 
       if (targetMode !== 'ranked') {
@@ -517,7 +544,96 @@ export default function App() {
 
   resetMatchRef.current = resetMatch;
 
-  // Settle Online (Casual & Ranked) economy, rating & stats when match finishes + sync to Supabase
+  const settleRankedCoinsOnServer = useCallback(
+    async ({
+      matchId,
+      outcome,
+      ratingAfterMatch,
+    }: {
+      matchId: string;
+      outcome: SettleMatchOutcome;
+      ratingAfterMatch: number;
+    }) => {
+      if (
+        settledCoinMatchIdsRef.current.has(matchId) ||
+        settlingCoinMatchIdRef.current === matchId
+      ) {
+        return;
+      }
+
+      settlingCoinMatchIdRef.current = matchId;
+      setRankedSummary((prev) =>
+        prev && prev.matchId === matchId
+          ? { ...prev, isSettlingCoins: true, coinSettlementError: null }
+          : prev
+      );
+
+      try {
+        const res = await settleMatchCoins({
+          profile,
+          rating: ratingAfterMatch,
+          matchId,
+          outcome,
+        });
+
+        if (res.ok && typeof res.coins === 'number') {
+          settledCoinMatchIdsRef.current.add(matchId);
+          setEconomy((prev) => ({
+            ...prev,
+            balance: res.coins!,
+            lockedAmount: 0,
+          }));
+          setRankedSummary((prev) =>
+            prev && prev.matchId === matchId
+              ? {
+                  ...prev,
+                  newBalance: res.coins!,
+                  serverRewardCoins: res.reward ?? 0,
+                  alreadyClaimed: Boolean(res.alreadyClaimed),
+                  isSettlingCoins: false,
+                  coinSettlementError: null,
+                }
+              : prev
+          );
+          return;
+        }
+
+        const fallbackError = getTranslations().matchResult.errors.generic;
+        setRankedSummary((prev) =>
+          prev && prev.matchId === matchId
+            ? {
+                ...prev,
+                isSettlingCoins: false,
+                coinSettlementError: res.error ?? fallbackError,
+              }
+            : prev
+        );
+      } finally {
+        if (settlingCoinMatchIdRef.current === matchId) {
+          settlingCoinMatchIdRef.current = null;
+        }
+      }
+    },
+    [profile, setEconomy]
+  );
+
+  const handleRetrySettleCoins = useCallback(() => {
+    if (
+      !rankedSummary ||
+      rankedSummary.mode !== 'ranked' ||
+      rankedSummary.outcome === 'cancelled' ||
+      rankedSummary.isSettlingCoins
+    ) {
+      return;
+    }
+    void settleRankedCoinsOnServer({
+      matchId: rankedSummary.matchId,
+      outcome: rankedSummary.outcome,
+      ratingAfterMatch: rankedSummary.newRating,
+    });
+  }, [rankedSummary, settleRankedCoinsOnServer]);
+
+  // Settle Online (Casual & Ranked) rating, stats & server coin rewards when match finishes
   useEffect(() => {
     if ((gameMode !== 'ranked' && gameMode !== 'casual') || isPlaying || rankedSettledRef.current) {
       return;
@@ -526,34 +642,113 @@ export default function App() {
     rankedSettledRef.current = true;
     const isRankedMode = gameMode === 'ranked';
     const outcome = mapMatchResultToOutcome(effectiveResult, localPlayer);
+    const activeMatchId = onlineMatchId ?? matchSessionIdRef.current;
 
-    const settled = settleOnlineMatchEconomy(economy, gameMode, rankedSession.stake, outcome);
+    if (!isRankedMode) {
+      const settled = settleOnlineMatchEconomy(economy, 'casual', rankedSession.stake, outcome);
+      const updatedProfile = recordMatchStats(profile, {
+        outcome,
+        isRanked: false,
+        newRating: settled.economy.rating,
+      });
+
+      setEconomy(settled.economy);
+      setProfile(updatedProfile);
+      setRankedSummary({
+        mode: 'casual',
+        breakdown: settled.breakdown,
+        newRating: settled.economy.rating,
+        newBalance: settled.economy.balance,
+        matchId: activeMatchId,
+        outcome,
+        isSettlingCoins: false,
+        serverRewardCoins: 0,
+        alreadyClaimed: false,
+        coinSettlementError: null,
+      });
+      setRankedSession((prev) => ({ ...prev, phase: 'idle' }));
+      void syncPlayerProfile(updatedProfile, settled.economy.rating);
+      return;
+    }
+
+    if (outcome === 'cancelled') {
+      const releasedEconomy = releaseLockedStakeOnCancel(economy);
+      const breakdown = calculateRankedPayout(rankedSession.stake, 'cancelled');
+      const updatedProfile = recordMatchStats(profile, {
+        outcome: 'cancelled',
+        isRanked: true,
+        newRating: releasedEconomy.rating,
+      });
+
+      setEconomy(releasedEconomy);
+      setProfile(updatedProfile);
+      setRankedSummary({
+        mode: 'ranked',
+        breakdown,
+        newRating: releasedEconomy.rating,
+        newBalance: releasedEconomy.balance,
+        matchId: activeMatchId,
+        outcome: 'cancelled',
+        isSettlingCoins: false,
+        serverRewardCoins: 0,
+        alreadyClaimed: false,
+        coinSettlementError: null,
+      });
+      setRankedSession((prev) => ({ ...prev, phase: 'idle' }));
+      void syncPlayerProfile(updatedProfile, releasedEconomy.rating);
+      return;
+    }
+
+    const nextRating = calculateNextRating(economy.rating, outcome);
+    const baseBreakdown = calculateRankedPayout(rankedSession.stake, outcome);
+    const breakdown = {
+      ...baseBreakdown,
+      ratingDelta: nextRating - economy.rating,
+    };
+    const updatedEconomy = {
+      ...economy,
+      lockedAmount: 0,
+      rating: nextRating,
+    };
     const updatedProfile = recordMatchStats(profile, {
       outcome,
-      isRanked: isRankedMode,
-      newRating: settled.economy.rating,
+      isRanked: true,
+      newRating: nextRating,
     });
 
-    setEconomy(settled.economy);
+    setEconomy(updatedEconomy);
     setProfile(updatedProfile);
     setRankedSummary({
-      mode: gameMode,
-      breakdown: settled.breakdown,
-      newRating: settled.economy.rating,
-      newBalance: settled.economy.balance,
+      mode: 'ranked',
+      breakdown,
+      newRating: nextRating,
+      newBalance: updatedEconomy.balance,
+      matchId: activeMatchId,
+      outcome,
+      isSettlingCoins: true,
+      serverRewardCoins: null,
+      alreadyClaimed: false,
+      coinSettlementError: null,
     });
     setRankedSession((prev) => ({ ...prev, phase: 'idle' }));
-    void syncPlayerToSupabase(updatedProfile, settled.economy.rating);
+    void syncPlayerProfile(updatedProfile, nextRating);
+    void settleRankedCoinsOnServer({
+      matchId: activeMatchId,
+      outcome,
+      ratingAfterMatch: nextRating,
+    });
   }, [
     gameMode,
     isPlaying,
     effectiveResult,
     localPlayer,
+    onlineMatchId,
     rankedSession.stake,
     economy,
     profile,
     setEconomy,
     setProfile,
+    settleRankedCoinsOnServer,
   ]);
 
   // Record Vs AI / Friends match stats (without touching rating, coins, or Ranked streak)
@@ -576,7 +771,7 @@ export default function App() {
     });
     setProfile(updatedProfile);
     if (gameMode === 'friends' && onlineMatchId) {
-      void syncPlayerToSupabase(updatedProfile, economy.rating);
+      void syncPlayerProfile(updatedProfile, economy.rating);
     }
   }, [
     gameMode,
@@ -1282,6 +1477,7 @@ export default function App() {
       setIsRankedExitConfirmOpen(false);
       return;
     }
+    const activeMatchId = onlineMatchId ?? matchSessionIdRef.current;
     if (onlineMatchId) {
       void pushOnlineMatchFinish({
         matchId: onlineMatchId,
@@ -1290,16 +1486,40 @@ export default function App() {
         endReason: 'resign',
       });
     }
-    const settled = settleOnlineMatchEconomy(economy, gameMode, rankedSession.stake, 'loss');
-    const updatedProfile = recordMatchStats(profile, {
-      outcome: 'loss',
-      isRanked: gameMode === 'ranked',
-      newRating: settled.economy.rating,
-    });
-    rankedSettledRef.current = true;
-    setEconomy(settled.economy);
-    setProfile(updatedProfile);
-    void syncPlayerToSupabase(updatedProfile, settled.economy.rating);
+
+    if (gameMode === 'ranked') {
+      const nextRating = calculateNextRating(economy.rating, 'loss');
+      const updatedEconomy = {
+        ...economy,
+        lockedAmount: 0,
+        rating: nextRating,
+      };
+      const updatedProfile = recordMatchStats(profile, {
+        outcome: 'loss',
+        isRanked: true,
+        newRating: nextRating,
+      });
+      rankedSettledRef.current = true;
+      setEconomy(updatedEconomy);
+      setProfile(updatedProfile);
+      void syncPlayerProfile(updatedProfile, nextRating);
+      void settleRankedCoinsOnServer({
+        matchId: activeMatchId,
+        outcome: 'loss',
+        ratingAfterMatch: nextRating,
+      });
+    } else {
+      const settled = settleOnlineMatchEconomy(economy, 'casual', rankedSession.stake, 'loss');
+      const updatedProfile = recordMatchStats(profile, {
+        outcome: 'loss',
+        isRanked: false,
+        newRating: settled.economy.rating,
+      });
+      rankedSettledRef.current = true;
+      setEconomy(settled.economy);
+      setProfile(updatedProfile);
+      void syncPlayerProfile(updatedProfile, settled.economy.rating);
+    }
 
     setOnlineMatchId(null);
     setOnlineMatchRow(null);
@@ -1327,6 +1547,7 @@ export default function App() {
     setEconomy,
     setProfile,
     resetHomeVisitNotices,
+    settleRankedCoinsOnServer,
   ]);
 
   // Derived panel, display & modal states
@@ -1649,13 +1870,20 @@ export default function App() {
         rankedOpponentDisplay={rankedOpponentDisplay}
         equippedPiece={equippedPiece}
         checkInStatus={checkInStatus}
+        isClaimingCheckIn={isClaimingCheckIn}
+        checkInError={checkInError}
+        lastClaimedCheckInReward={lastClaimedCheckInReward}
         activeHomePopup={activeHomePopup}
         homePopupQueueLength={homePopupQueue.length}
         adWatchPurpose={adWatchPurpose}
         isShopOpen={isShopOpen}
+        buyingItemId={buyingItemId}
+        shopError={shopError}
+        shopNotice={shopNotice}
         isInventoryOpen={isInventoryOpen}
         isProfileOpen={isProfileOpen}
         isLeaderboardOpen={isLeaderboardOpen}
+        leaderboardSortBy={leaderboardSortBy}
         leaderboardLoading={leaderboardLoading}
         leaderboardError={leaderboardError}
         leaderboardTopPlayers={leaderboardTopPlayers}
@@ -1691,13 +1919,23 @@ export default function App() {
           }))
         }
         onClaimWelcome={handleClaimWelcome}
-        onClaimDailyCheckIn={handleClaimDailyCheckIn}
-        onCheckInLater={() => setDismissedCheckInThisVisit(true)}
+        onClaimDailyCheckIn={() => {
+          void handleClaimDailyCheckIn();
+        }}
+        onCheckInLater={() => {
+          clearCheckInError();
+          setDismissedCheckInThisVisit(true);
+        }}
         onCompleteAdWatch={handleCompleteAdWatch}
-        onBuyCosmetic={handleBuyCosmetic}
+        onBuyCosmetic={(slot, itemId) => {
+          void handleBuyCosmetic(slot, itemId);
+        }}
         onBuySupporter={handleBuySupporter}
         onWatchShopAd={() => setAdWatchPurpose('shop_ad')}
-        onCloseShop={() => setIsShopOpen(false)}
+        onCloseShop={() => {
+          clearShopFeedback();
+          setIsShopOpen(false);
+        }}
         onEquipCosmetic={handleEquipCosmetic}
         onCloseInventory={() => setIsInventoryOpen(false)}
         onUpdateUsername={(nextUsername) => {
@@ -1708,7 +1946,7 @@ export default function App() {
             usernameUpdatedAtMs: updatedAtMs,
           };
           setProfile(updatedProfile);
-          void syncPlayerToSupabase(updatedProfile, economy.rating);
+          void syncPlayerProfile(updatedProfile, economy.rating);
         }}
         onSelectTitle={(titleId) =>
           setProfile((prev) => ({ ...prev, activeTitleId: titleId }))
@@ -1738,12 +1976,16 @@ export default function App() {
           }))
         }
         onCloseProfile={() => setIsProfileOpen(false)}
+        onChangeLeaderboardSort={handleChangeLeaderboardSort}
         onRefreshLeaderboard={() => {
-          void handleLoadLeaderboard();
+          void handleLoadLeaderboard(undefined, true);
         }}
         onCloseLeaderboard={() => setIsLeaderboardOpen(false)}
         onDismissAppUpdate={() => setAppUpdateInfo(null)}
-        onCloseEvent={() => setIsEventModalOpen(false)}
+        onCloseEvent={() => {
+          clearCheckInError();
+          setIsEventModalOpen(false);
+        }}
         onToggleWniChat={(nextValue) => {
           setWniChatEnabled(nextValue);
           if (!nextValue) setWniBubbleText(null);
@@ -1789,6 +2031,7 @@ export default function App() {
         onConfirmRankedExit={handleConfirmRankedExitToMenu}
         onSendQuickChat={(text) => sendQuickChat(localPlayer, text)}
         onCloseQuickChat={() => setIsChatOpen(false)}
+        onRetrySettleCoins={handleRetrySettleCoins}
         onRestartFromResult={() => {
           if (gameMode === 'ranked') {
             if (canAffordRankedStake(economy, rankedSession.stake)) {

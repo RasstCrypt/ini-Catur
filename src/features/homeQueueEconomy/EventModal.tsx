@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertCircle,
   Bot,
   Check,
   Coins,
@@ -10,6 +11,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { getTranslations } from '../../translations';
+import type { AppLanguage } from '../../translations';
 import { DAILY_CHECKIN_BASE_REWARDS } from './index';
 import { EVENTS_LIST } from './eventsConfig';
 import type { EventIconType } from './eventsConfig';
@@ -26,6 +29,10 @@ export interface CheckInStatusSnapshot {
 interface EventModalProps {
   vipActive: boolean;
   checkInStatus: CheckInStatusSnapshot;
+  isClaimingCheckIn?: boolean;
+  checkInError?: string | null;
+  lastClaimedReward?: number | null;
+  language?: AppLanguage;
   onClaimCheckIn: () => void;
   onClose: () => void;
 }
@@ -61,7 +68,15 @@ function renderEventIcon(iconType: EventIconType) {
   }
 }
 
-function DailyCheckInIllustration({ vipActive }: { vipActive: boolean }) {
+function DailyCheckInIllustration({
+  vipActive,
+  language = 'id',
+}: {
+  vipActive: boolean;
+  language?: AppLanguage;
+}) {
+  const t = getTranslations(language).checkIn;
+
   return (
     <div className="relative rounded-2xl border border-amber-400/30 bg-gradient-to-b from-[#262015] via-[#1B1F26] to-[#151920] px-3.5 py-3 overflow-hidden">
       <div
@@ -75,7 +90,7 @@ function DailyCheckInIllustration({ vipActive }: { vipActive: boolean }) {
           viewBox="0 0 220 92"
           className="w-48 h-[82px]"
           role="img"
-          aria-label="Ilustrasi papan catur emas dan kotak hadiah koin"
+          aria-label={t.illustrationAria}
         >
           <defs>
             <linearGradient id="evGold" x1="0" y1="0" x2="1" y2="1">
@@ -159,12 +174,12 @@ function DailyCheckInIllustration({ vipActive }: { vipActive: boolean }) {
 
       <div className="relative text-center mt-1">
         <p className="text-xs font-bold text-amber-200">
-          Klaim Hadiah Harianmu! (Reset 00:00 WIB)
+          {t.illustrationSubtitle}
         </p>
         {vipActive && (
           <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/40 text-[10px] font-bold text-amber-200">
             <Sparkles className="w-3 h-3" aria-hidden="true" />
-            Bonus VIP 2x Aktif
+            {t.vipBadge}
           </span>
         )}
       </div>
@@ -175,10 +190,15 @@ function DailyCheckInIllustration({ vipActive }: { vipActive: boolean }) {
 export function EventModal({
   vipActive,
   checkInStatus,
+  isClaimingCheckIn = false,
+  checkInError = null,
+  lastClaimedReward = null,
+  language = 'id',
   onClaimCheckIn,
   onClose,
 }: EventModalProps) {
   const [activeTab, setActiveTab] = useState<EventTab>('daily_checkin');
+  const t = getTranslations(language).checkIn;
 
   const getDayStatus = (dayNum: number): DayCardStatus => {
     if (checkInStatus.canClaimToday) {
@@ -195,7 +215,7 @@ export function EventModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-3.5"
       role="dialog"
       aria-modal="true"
-      aria-label="Event dan Hadiah"
+      aria-label={t.modalAria}
     >
       <div className="w-full max-w-[400px] max-h-[90dvh] rounded-2xl bg-[#1A1F25] border border-white/12 shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
@@ -205,14 +225,14 @@ export function EventModal({
               <Gift className="w-4 h-4 text-amber-300" aria-hidden="true" />
             </div>
             <h2 className="text-sm font-extrabold tracking-wide text-white truncate">
-              EVENT & HADIAH
+              {t.modalTitle}
             </h2>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup Event & Hadiah"
+            aria-label={t.closeAria}
             className="w-8 h-8 rounded-lg bg-[#252B33] hover:bg-[#303843] text-[#CBD5E1] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
           >
             <X className="w-4 h-4" aria-hidden="true" />
@@ -230,13 +250,13 @@ export function EventModal({
                 : 'bg-[#1F252D] text-[#CBD5E1] border-white/10 hover:bg-[#272F3A]'
             }`}
           >
-            <span>Daily Check-in</span>
+            <span>{t.tabs.dailyCheckIn}</span>
             {checkInStatus.canClaimToday && (
               <span
                 className={`w-2 h-2 rounded-full ${
                   activeTab === 'daily_checkin' ? 'bg-red-600' : 'bg-amber-400'
                 }`}
-                aria-label="Hadiah hari ini tersedia"
+                aria-label={t.availableAria}
               />
             )}
           </button>
@@ -250,7 +270,7 @@ export function EventModal({
                 : 'bg-[#1F252D] text-[#CBD5E1] border-white/10 hover:bg-[#272F3A]'
             }`}
           >
-            <span>Events</span>
+            <span>{t.tabs.events}</span>
           </button>
         </div>
 
@@ -258,17 +278,32 @@ export function EventModal({
         <div className="p-4 overflow-y-auto space-y-3 flex-1 min-h-0">
           {activeTab === 'daily_checkin' ? (
             <>
-              <DailyCheckInIllustration vipActive={vipActive} />
+              <DailyCheckInIllustration vipActive={vipActive} language={language} />
+
+              {checkInError && (
+                <div
+                  role="alert"
+                  className="px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-400/35 text-[11px] text-rose-200 flex items-center gap-2"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-300 shrink-0" aria-hidden="true" />
+                  <span>{checkInError}</span>
+                </div>
+              )}
 
               {checkInStatus.wasResetForMissedDay && checkInStatus.canClaimToday && (
                 <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200 text-center">
-                  Melewati lebih dari 1 hari — progres dimulai ulang dari Hari 1.
+                  {t.resetNotice}
                 </div>
               )}
 
               {!checkInStatus.canClaimToday && (
-                <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-[11px] text-emerald-200 text-center font-medium">
-                  Hadiah hari ini sudah diambil. Kembali lagi besok pukul 00:00 WIB!
+                <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-[11px] text-emerald-200 text-center font-medium space-y-0.5">
+                  {lastClaimedReward !== null && lastClaimedReward > 0 && (
+                    <div className="font-bold text-amber-200">
+                      {t.claimSuccessPrefix} +{lastClaimedReward} {t.coinsLabel}
+                    </div>
+                  )}
+                  <div>{t.alreadyClaimedNotice}</div>
                 </div>
               )}
 
@@ -303,13 +338,13 @@ export function EventModal({
                               : 'text-[#CBD5E1]'
                           }`}
                         >
-                          Hari {dayNum}
+                          {t.dayLabel} {dayNum}
                         </span>
 
                         {status === 'claimed' ? (
                           <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-300">
                             <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Sudah Ambil</span>
+                            <span>{t.claimedBadge}</span>
                           </span>
                         ) : status === 'locked' ? (
                           <span className="inline-flex items-center gap-1 text-[#7D8794]">
@@ -340,10 +375,11 @@ export function EventModal({
                         {status === 'claimable_today' && (
                           <button
                             type="button"
+                            disabled={isClaimingCheckIn}
                             onClick={onClaimCheckIn}
-                            className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-[#14171A] text-xs font-extrabold cursor-pointer transition-all"
+                            className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 active:scale-[0.98] disabled:opacity-60 disabled:cursor-wait text-[#14171A] text-xs font-extrabold cursor-pointer transition-all"
                           >
-                            AMBIL
+                            {isClaimingCheckIn ? t.claimingButton : t.claimButton}
                           </button>
                         )}
                       </div>
@@ -430,7 +466,7 @@ export function EventModal({
                         onClick={() => setActiveTab('daily_checkin')}
                         className="w-full min-h-[36px] rounded-lg bg-amber-400 hover:bg-amber-300 text-[#14171A] text-xs font-extrabold cursor-pointer transition-colors"
                       >
-                        BUKA DAILY CHECK-IN
+                        {t.openDailyCheckInButton}
                       </button>
                     )}
                   </div>
@@ -438,6 +474,10 @@ export function EventModal({
               })}
             </div>
           )}
+        </div>
+
+        <div className="px-4 py-2 border-t border-white/8 text-center text-[10px] text-[#7D8794] shrink-0 bg-[#161A20]">
+          {t.copyright}
         </div>
       </div>
     </div>

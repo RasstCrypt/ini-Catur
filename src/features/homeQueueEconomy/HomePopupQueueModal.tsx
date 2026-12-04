@@ -1,4 +1,6 @@
-import { CalendarCheck, Check, Crown, Gem, Gift, PlayCircle } from 'lucide-react';
+import { AlertCircle, CalendarCheck, Check, Crown, Gem, Gift, PlayCircle } from 'lucide-react';
+import { getTranslations } from '../../translations';
+import type { AppLanguage } from '../../translations';
 import {
   DAILY_CHECKIN_BASE_REWARDS,
   SAFETY_NET_REWARD_COINS,
@@ -14,6 +16,9 @@ interface HomePopupQueueModalProps {
   checkInNextDay: number;
   checkInRewardCoins: number;
   checkInWasReset: boolean;
+  isClaimingCheckIn?: boolean;
+  checkInError?: string | null;
+  language?: AppLanguage;
   onSafetyNetWatchAd: () => void;
   onSafetyNetLater: () => void;
   onVipExtend: () => void;
@@ -31,6 +36,9 @@ export function HomePopupQueueModal({
   checkInNextDay,
   checkInRewardCoins,
   checkInWasReset,
+  isClaimingCheckIn = false,
+  checkInError = null,
+  language = 'id',
   onSafetyNetWatchAd,
   onSafetyNetLater,
   onVipExtend,
@@ -40,6 +48,7 @@ export function HomePopupQueueModal({
   onCheckInLater,
 }: HomePopupQueueModalProps) {
   if (!activePopup) return null;
+  const t = getTranslations(language).checkIn;
 
   return (
     <div
@@ -166,20 +175,31 @@ export function HomePopupQueueModal({
             </div>
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
-                Check-in Harian {vipActive ? '· VIP 2X AKTIF' : ''}
+                {t.popupBadge} {vipActive ? t.popupVipTag : ''}
               </p>
               <h2 className="text-base font-bold text-white mt-1">
-                Hari ke-{checkInNextDay} · +{checkInRewardCoins} Koin
+                {t.popupDayPrefix}
+                {checkInNextDay} · +{checkInRewardCoins} {t.coinsLabel}
               </h2>
               {checkInWasReset && (
                 <p className="text-[11px] text-amber-300 mt-1">
-                  Melewati lebih dari 1 hari — progres diulang dari Hari 1.
+                  {t.resetNotice}
                 </p>
               )}
               <p className="text-[11px] text-[#8D96A3] mt-0.5">
-                Reset tiap 00:00 WIB · Hari 7: {vipActive ? 100 : 50} 🪙
+                {t.popupResetInfo} {vipActive ? 100 : 50} 🪙
               </p>
             </div>
+
+            {checkInError && (
+              <div
+                role="alert"
+                className="px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-400/35 text-[11px] text-rose-200 flex items-center justify-center gap-1.5 text-left"
+              >
+                <AlertCircle className="w-3.5 h-3.5 text-rose-300 shrink-0" aria-hidden="true" />
+                <span>{checkInError}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-4 gap-1.5 font-clock">
               {DAILY_CHECKIN_BASE_REWARDS.map((base, idx) => {
@@ -201,7 +221,7 @@ export function HomePopupQueueModal({
                     }`}
                   >
                     <div className="text-[10px] flex items-center justify-center gap-0.5">
-                      <span>H{dayNum}</span>
+                      <span>{language === 'en' ? `D${dayNum}` : `H${dayNum}`}</span>
                       {isPast && <Check className="w-2.5 h-2.5" aria-hidden="true" />}
                       {dayNum === 7 && !isPast && (
                         <Crown className="w-2.5 h-2.5 text-amber-300" aria-hidden="true" />
@@ -216,21 +236,29 @@ export function HomePopupQueueModal({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                disabled={isClaimingCheckIn}
                 onClick={onCheckInLater}
-                className="min-h-[42px] rounded-xl bg-[#252B33] hover:bg-[#2F3742] text-xs font-semibold text-[#CBD5E1] cursor-pointer"
+                className="min-h-[42px] rounded-xl bg-[#252B33] hover:bg-[#2F3742] disabled:opacity-50 text-xs font-semibold text-[#CBD5E1] cursor-pointer"
               >
-                NANTI
+                {t.popupLater}
               </button>
               <button
                 type="button"
+                disabled={isClaimingCheckIn}
                 onClick={onClaimDailyCheckIn}
-                className="min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0F1714] text-xs font-extrabold cursor-pointer"
+                className="min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-[#0F1714] text-xs font-extrabold cursor-pointer"
               >
-                KLAIM +{checkInRewardCoins} 🪙
+                {isClaimingCheckIn
+                  ? t.claimingButton
+                  : `${t.popupClaimPrefix} +${checkInRewardCoins} 🪙`}
               </button>
             </div>
           </>
         )}
+
+        <div className="pt-1 border-t border-white/8 text-center text-[10px] text-[#7D8794]">
+          {t.copyright}
+        </div>
       </div>
     </div>
   );

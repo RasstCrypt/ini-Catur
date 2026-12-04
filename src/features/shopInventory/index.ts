@@ -148,6 +148,82 @@ export function getEffectiveEquippedTheme(
   return THEME_SKINS.find((t) => t.id === resolvedId) ?? THEME_SKINS[0];
 }
 
+export function findCosmeticItemById(itemId: string): {
+  slot: CosmeticSlot;
+  name: string;
+  priceCoins: number;
+  exclusiveKind?: 'vip' | 'supporter';
+  requiresLegend?: boolean;
+  isActive?: boolean;
+} | null {
+  const board = BOARD_SKINS.find((b) => b.id === itemId);
+  if (board) {
+    return {
+      slot: 'board',
+      name: board.name,
+      priceCoins: board.priceCoins,
+      exclusiveKind: board.exclusiveKind,
+      isActive: board.isActive,
+    };
+  }
+  const piece = PIECE_SKINS.find((p) => p.id === itemId);
+  if (piece) {
+    return {
+      slot: 'piece',
+      name: piece.name,
+      priceCoins: piece.priceCoins,
+      isActive: piece.isActive,
+    };
+  }
+  const theme = THEME_SKINS.find((t) => t.id === itemId);
+  if (theme) {
+    return {
+      slot: 'theme',
+      name: theme.name,
+      priceCoins: theme.priceCoins,
+      exclusiveKind: theme.exclusiveKind,
+      requiresLegend: theme.requiresLegend,
+      isActive: theme.isActive,
+    };
+  }
+  return null;
+}
+
+export function unlockOwnedItemsInInventory(
+  inventory: InventoryState,
+  itemIds: readonly string[]
+): InventoryState {
+  const boardIds = new Set(inventory.ownedBoardIds);
+  const pieceIds = new Set(inventory.ownedPieceIds);
+  const themeIds = new Set(inventory.ownedThemeIds);
+  let changed = false;
+
+  for (const rawId of itemIds) {
+    const id = rawId.trim();
+    if (!id) continue;
+    const meta = findCosmeticItemById(id);
+    if (!meta) continue;
+    if (meta.slot === 'board' && !boardIds.has(id)) {
+      boardIds.add(id);
+      changed = true;
+    } else if (meta.slot === 'piece' && !pieceIds.has(id)) {
+      pieceIds.add(id);
+      changed = true;
+    } else if (meta.slot === 'theme' && !themeIds.has(id)) {
+      themeIds.add(id);
+      changed = true;
+    }
+  }
+
+  if (!changed) return inventory;
+  return {
+    ...inventory,
+    ownedBoardIds: Array.from(boardIds),
+    ownedPieceIds: Array.from(pieceIds),
+    ownedThemeIds: Array.from(themeIds),
+  };
+}
+
 export function buyCosmeticItem(params: {
   inventory: InventoryState;
   balance: number;

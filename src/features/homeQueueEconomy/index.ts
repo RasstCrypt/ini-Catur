@@ -155,6 +155,8 @@ export function createNewAccountPersistedState(
     checkIn: {
       lastClaimedWibDate: null,
       lastClaimedDay: 0,
+      lastCheckInAt: null,
+      lastRewardCoins: null,
     },
     welcomeClaimed: false,
     wniChatEnabled: true,
