@@ -3,7 +3,7 @@
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:1a120b,50:5c3d2e,100:b08968&height=190&section=header&text=Ini%20Catur&fontSize=54&fontColor=ffffff&animation=fadeIn&fontAlignY=38&desc=Putih%20jalan%20duluan.%20Jangan%20blunder.&descAlignY=60&descSize=17" width="100%"/>
 
 <a href="https://git.io/typing-svg">
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=19&duration=2600&pause=900&color=b08968&center=true&vCenter=true&width=640&lines=Engine+catur+ditulis+sendiri;Ada+test-nya.+Bukan+asal+jalan.;Rating+dan+ekonomi+di+dalamnya;Web+di+browser%2C+Android+di+HP" alt="Typing SVG"/>
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=19&duration=2600&pause=900&color=b08968&center=true&vCenter=true&width=640&lines=Engine+catur+ditulis+sendiri;Ada+test-nya.+Bukan+asal+jalan.;Rating+ELO+%2B+koin+buat+taruhan;Web+di+browser%2C+Android+di+HP" alt="Typing SVG"/>
 </a>
 
 <br/>
@@ -48,7 +48,8 @@ Dan engine-nya nggak cuma diklaim jalan. Ada test-nya.
 Bagian	Isinya
 ♟️ Engine aturan	Gerakan legal, skak, skakmat, remis, promosi, rokade, en passant
 🧪 Test engine	Aturan main diuji otomatis, bukan dicek pakai perasaan
-📈 Rating & ekonomi	Sistem rating dan ekonomi pemain, juga ada test-nya
+📈 Rating ELO	Menang lawan kuat naik banyak, kalah dari yang lemah turun banyak
+🪙 Ekonomi koin	Koin buat taruhan antar pemain dan belanja kosmetik, ada test-nya
 ☁️ Backend Supabase	Data pemain disimpan di cloud, bukan cuma di browser
 📱 Android	Dibungkus pakai Capacitor, jalan sebagai aplikasi HP
 🎨 Antarmuka	React 19 + Tailwind CSS 4 + ikon Lucide
@@ -78,6 +79,35 @@ flowchart TD
 Intinya di kotak tengah: setiap langkah calon disimulasikan dulu,
 lalu dicek apakah raja sendiri masih dalam bahaya. Kalau iya, langkahnya
 dibuang sebelum sempat kamu klik.
+
+📈 Rating ELO, 🪙 koin buat taruhan
+Dua sistem jalan barengan tiap pertandingan selesai, dan dua-duanya
+diuji di economyRating.test.ts.
+
+Rating pakai ELO. Ngalahin pemain yang ratingnya jauh di atasmu
+naiknya gede. Kalah dari yang jauh di bawahmu turunnya juga gede.
+Rating itu cerminan skill, nggak bisa dibeli.
+
+Koin itu mata uang di dalam game, dipakai buat dua hal:
+
+🎲 Taruhan antar pemain — sebelum main, dua-duanya pasang koin.
+Yang menang ambil potnya. Kalah ya koinmu pindah ke lawan.
+🛍️ Belanja kosmetik — tema, set bidak, dan papan. Murni tampilan,
+nggak ada yang bikin bidakmu jalan lebih jauh.
+flowchart LR
+    A[🎮 Grinding main] --> D[🪙 Saldo koin]
+    B[📺 Nonton ads] --> D
+    D --> E[🎲 Taruhan lawan pemain]
+    E -->|menang| D
+    E -->|kalah| F[👤 Koin pindah ke lawan]
+    D --> G[🛍️ Tema · bidak · papan]
+Yang sengaja dibikin beda: koin nggak dijual bebas. Sumber utamanya
+grinding main dan nonton ads. Topup pun cuma paket kecil, sedikit koin
+plus papan, bukan jalan pintas buat jadi kaya koin.
+
+Jadi saldo koin seseorang itu nunjukin jam terbangnya, bukan isi
+dompetnya. Mau koin banyak? Main yang banyak. Atau berani taruhan
+lawan yang ratingnya di atasmu.
 
 🛠️ Stack
 <div align="center">
@@ -112,7 +142,7 @@ npm run preview   # lihat hasil build
  🤖 Lawan komputer yang lebih pintar
  ⏰ Jam catur — biar nggak ada yang mikir 20 menit per langkah
  💾 Ekspor dan impor game format PGN
- 🎨 Tema papan: kayu, hijau turnamen, gelap
+ 🛍️ Koleksi tema, bidak, dan papan yang lebih banyak
  🏆 Papan peringkat publik
 <div align="center">
 
